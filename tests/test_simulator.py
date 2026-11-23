@@ -1366,3 +1366,38 @@ def test_process_new_order_outcomes(simulator, resting_events, event, expected_t
     assert simulator_result == expected_trades
     assert simulator.order_book.depth(Side.BID) == expected_bids
     assert simulator.order_book.depth(Side.ASK) == expected_asks
+
+
+@pytest.mark.parametrize("resting_events, incoming_events, expected_trades, expected_bids, expected_asks", [
+    ([(2, New("ORD_0001", Side.BID, 95, 5, 1)),
+      (3, New("ORD_0002", Side.BID, 95, 3, 2))
+      ], [
+         New("ORD_0003", Side.ASK, 95, 2, 3),
+         New("ORD_0004", Side.ASK, 95, 4, 4),
+     ], [
+         EventResult((Trade("TRD_0001", "ORD_0001", "ORD_0003", "ORD_0003", 95, 2, 3),)),
+         EventResult((Trade("TRD_0002", "ORD_0001", "ORD_0004", "ORD_0004", 95, 3, 4),
+                      Trade("TRD_0003", "ORD_0002", "ORD_0004", "ORD_0004", 95, 1, 4)))
+     ], (Level(95, 2),), ()
+     ),
+    ([(2, New("ORD_0001", Side.ASK, 95, 5, 1)),
+      (3, New("ORD_0002", Side.ASK, 95, 3, 2))
+      ], [
+         New("ORD_0003", Side.BID, 95, 2, 3),
+         New("ORD_0004", Side.BID, 95, 4, 4),
+     ], [
+         EventResult((Trade("TRD_0001", "ORD_0003", "ORD_0001", "ORD_0003", 95, 2, 3),)),
+         EventResult((Trade("TRD_0002", "ORD_0004", "ORD_0001", "ORD_0004", 95, 3, 4),
+                      Trade("TRD_0003", "ORD_0004", "ORD_0002", "ORD_0004", 95, 1, 4)))
+     ], (), (Level(95, 2),)
+     )
+], ids=["resting_bids_incoming_asks", "resting_asks_incoming_bids"])
+def test_queue_priority_in_process_event(simulator, resting_events, incoming_events, expected_trades, expected_bids,
+                                         expected_asks):
+    simulator.run(resting_events)
+
+    simulator_result = [simulator.process_event(event) for event in incoming_events]
+
+    assert simulator_result == expected_trades
+    assert simulator.order_book.depth(Side.BID) == expected_bids
+    assert simulator.order_book.depth(Side.ASK) == expected_asks
