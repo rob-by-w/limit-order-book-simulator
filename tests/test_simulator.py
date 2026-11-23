@@ -1,4 +1,5 @@
 import json
+import re
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
@@ -1305,3 +1306,13 @@ def test_end_to_end(simulator, input_file, expected_result_file):
     )
 
     assert expected_result == simulator_result
+
+
+@pytest.mark.parametrize("event", [
+    Rejection(RejectionCode.MISSING_ORDER_ID),
+    None,
+    "NEW,ORD_0002,BID,98,8,3"
+], ids=["parser_rejection", "none", "raw_string"])
+def test_process_unknown_event_type(simulator, event):
+    with pytest.raises(TypeError, match=re.escape(UNEXPECTED_EVENT_TYPE_ERROR_MSG + str(event))):
+        simulator.process_event(event)
