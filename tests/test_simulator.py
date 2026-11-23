@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from orderbook.events import New, Cancel, RejectionCode, Rejection, read_order_flow_csv
-from orderbook.simulator import Simulator, SimulationResult, RejectedEvent, BusinessRejectionCode, BookSnapshot
+from orderbook.simulator import Simulator, SimulationResult, RejectedEvent, BusinessRejectionCode, BookSnapshot, \
+    EventResult
 from orderbook.order import Side, Trade, Level
 
 UNEXPECTED_EVENT_TYPE_ERROR_MSG = "Unexpected event type: "
@@ -1268,6 +1269,7 @@ def test_cancel_priority_follows_arrival_not_timestamp(simulator, events, expect
 
     assert simulator_result == expected_simulation_result
 
+
 @pytest.mark.parametrize("input_file, expected_result_file", [
     ("sample_orders.csv", "sample_orders.expected.json"),
     ("sample_orders_with_errors.csv", "sample_orders_with_errors.expected.json")
@@ -1316,3 +1318,51 @@ def test_end_to_end(simulator, input_file, expected_result_file):
 def test_process_unknown_event_type(simulator, event):
     with pytest.raises(TypeError, match=re.escape(UNEXPECTED_EVENT_TYPE_ERROR_MSG + str(event))):
         simulator.process_event(event)
+
+
+@pytest.mark.parametrize("resting_events, event, expected_trades, expected_bids, expected_asks", [
+    ([], New("ORD_0001", Side.BID, 95, 5, 1), EventResult(), (Level(95, 5),), ()),
+    ([(2, New("ORD_0001", Side.BID, 95, 5, 1))], New("ORD_0002", Side.ASK, 100, 3, 2),
+     EventResult(), (Level(95, 5),), (Level(100, 3),)),
+    ([(2, New("ORD_0001", Side.BID, 95, 5, 1))], New("ORD_0002", Side.ASK, 95, 5, 2),
+     EventResult((Trade("TRD_0001", "ORD_0001", "ORD_0002", "ORD_0002", 95, 5, 2),)),
+     (), ()),
+    ([(2, New("ORD_0001", Side.BID, 95, 5, 1))], New("ORD_0002", Side.ASK, 93, 8, 2),
+     EventResult((Trade("TRD_0001", "ORD_0001", "ORD_0002", "ORD_0002", 95, 5, 2),)),
+     (), (Level(93, 3),)),
+    ([(2, New("ORD_0001", Side.BID, 95, 5, 1))], New("ORD_0002", Side.ASK, 95, 3, 2),
+     EventResult((Trade("TRD_0001", "ORD_0001", "ORD_0002", "ORD_0002", 95, 3, 2),)),
+     (Level(95, 2),), ()),
+    ([(2, New("ORD_0001", Side.BID, 95, 5, 1)),
+      (3, New("ORD_0002", Side.BID, 97, 3, 2))
+      ], New("ORD_0003", Side.ASK, 94, 8, 3),
+     EventResult((
+             Trade("TRD_0001", "ORD_0002", "ORD_0003", "ORD_0003", 97, 3, 3),
+             Trade("TRD_0002", "ORD_0001", "ORD_0003", "ORD_0003", 95, 5, 3))),
+     (), ()),
+    ([(2, New("ORD_0001", Side.BID, 95, 5, 1)),
+      (3, New("ORD_0002", Side.BID, 95, 3, 2))
+      ], New("ORD_0003", Side.ASK, 95, 2, 3),
+     EventResult((Trade("TRD_0001", "ORD_0001", "ORD_0003", "ORD_0003", 95, 2, 3),)),
+     (Level(95, 6),), ()),
+    ([(2, New("ORD_0001", Side.BID, 95, 5, 1)),
+      (3, New("ORD_0002", Side.BID, 95, 3, 2))
+      ], New("ORD_0003", Side.ASK, 90, 2, 3),
+     EventResult((Trade("TRD_0001", "ORD_0001", "ORD_0003", "ORD_0003", 95, 2, 3),)),
+     (Level(95, 6),), ()),
+    ([(2, New("ORD_0001", Side.ASK, 95, 5, 1)),
+      (3, New("ORD_0002", Side.ASK, 95, 3, 2))
+      ], New("ORD_0003", Side.BID, 100, 2, 3),
+     EventResult((Trade("TRD_0001", "ORD_0003", "ORD_0001", "ORD_0003", 95, 2, 3),)),
+     (), (Level(95, 6),)),
+], ids=["rest_on_empty_book", "non_crossing_order_on_populated_book", "exact_full_fill", "incoming_partially_filled",
+        "resting_order_partially_filled", "sweep", "time_priority_at_one_level",
+        "aggressive_ask", "aggressive_bid"])
+def test_process_new_order_outcomes(simulator, resting_events, event, expected_trades, expected_bids, expected_asks):
+    simulator.run(resting_events)
+
+    simulator_result = simulator.process_event(event)
+
+    assert simulator_result == expected_trades
+    assert simulator.order_book.depth(Side.BID) == expected_bids
+    assert simulator.order_book.depth(Side.ASK) == expected_asks
