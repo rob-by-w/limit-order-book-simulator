@@ -8,7 +8,7 @@ import pytest
 from orderbook.events import New, Cancel, RejectionCode, Rejection, read_order_flow_csv
 from orderbook.simulator import Simulator, SimulationResult, RejectedEvent, BusinessRejectionCode, BookSnapshot, \
     EventResult
-from orderbook.order import Side, Trade, Level
+from orderbook.order import Side, Trade, Level, Order
 
 UNEXPECTED_EVENT_TYPE_ERROR_MSG = "Unexpected event type: "
 
@@ -1399,5 +1399,114 @@ def test_queue_priority_in_process_event(simulator, resting_events, incoming_eve
     simulator_result = [simulator.process_event(event) for event in incoming_events]
 
     assert simulator_result == expected_trades
+    assert simulator.order_book.depth(Side.BID) == expected_bids
+    assert simulator.order_book.depth(Side.ASK) == expected_asks
+
+
+@pytest.mark.parametrize(
+    "resting_events, incoming_events, expected_output, expected_bids, expected_asks, expected_top_order_bid, "
+    "expected_top_order_ask",
+    [
+        ([(2, New("ORD_0001", Side.BID, 95, 5, 1))],
+         [New("ORD_0001", Side.BID, 95, 3, 2)],
+         [EventResult(rejection=BusinessRejectionCode.DUPLICATE_ORDER_ID)],
+         (Level(95, 5),), (),
+         Order(id="ORD_0001", side=Side.BID, price=95, order_quantity=5, timestamp=1, seq_number=1), None
+         ),
+        ([(2, New("ORD_0001", Side.ASK, 95, 5, 1))],
+         [New("ORD_0001", Side.ASK, 95, 3, 2)],
+         [EventResult(rejection=BusinessRejectionCode.DUPLICATE_ORDER_ID)],
+         (), (Level(95, 5),),
+         None, Order(id="ORD_0001", side=Side.ASK, price=95, order_quantity=5, timestamp=1, seq_number=1)
+         ),
+        ([(2, New("ORD_0001", Side.BID, 95, 5, 1))],
+         [New("ORD_0001", Side.ASK, 95, 3, 2)],
+         [EventResult(rejection=BusinessRejectionCode.DUPLICATE_ORDER_ID)],
+         (Level(95, 5),), (),
+         Order(id="ORD_0001", side=Side.BID, price=95, order_quantity=5, timestamp=1, seq_number=1), None
+         )
+    ], ids=["duplicate_order_id_bid", "duplicate_order_id_ask", "duplicate_order_id_opposite_side"])
+def test_process_order_with_duplicate_id(simulator, resting_events, incoming_events, expected_output, expected_bids,
+                                         expected_asks, expected_top_order_bid, expected_top_order_ask):
+    simulator.run(resting_events)
+    prev_depth_bid = simulator.order_book.depth(Side.BID)
+    prev_depth_ask = simulator.order_book.depth(Side.ASK)
+    prev_top_order_bid = simulator.order_book.get_top_order(Side.BID)
+    prev_top_order_ask = simulator.order_book.get_top_order(Side.ASK)
+
+    assert prev_depth_bid == expected_bids
+    assert prev_depth_ask == expected_asks
+    assert prev_top_order_bid == expected_top_order_bid
+    assert prev_top_order_ask == expected_top_order_ask
+
+    simulator_result = [simulator.process_event(event) for event in incoming_events]
+
+    assert simulator_result == expected_output
+    assert simulator.order_book.depth(Side.BID) == prev_depth_bid
+    assert simulator.order_book.depth(Side.ASK) == prev_depth_ask
+    assert simulator.order_book.get_top_order(Side.BID) == expected_top_order_bid
+    assert simulator.order_book.get_top_order(Side.ASK) == expected_top_order_ask
+
+
+@pytest.mark.parametrize(
+    "resting_events, incoming_events, expected_output, expected_bids, expected_asks, expected_seq_number",
+    [
+        ([(2, New("ORD_0001", Side.BID, 95, 5, 1))],
+         [New("ORD_0001", Side.BID, 95, 3, 2), New("ORD_0002", Side.BID, 96, 4, 3)],
+         [EventResult(rejection=BusinessRejectionCode.DUPLICATE_ORDER_ID), EventResult()],
+         (Level(96, 4), Level(95, 5)), (), 2
+         ),
+        ([(2, New("ORD_0001", Side.ASK, 95, 5, 1))],
+         [New("ORD_0001", Side.ASK, 95, 3, 2), New("ORD_0002", Side.ASK, 93, 4, 3)],
+         [EventResult(rejection=BusinessRejectionCode.DUPLICATE_ORDER_ID), EventResult()],
+         (), (Level(93, 4), Level(95, 5)), 2
+         ),
+    ], ids=["bid_rest_order_duplicate", "ask_rest_order_duplicate"])
+def test_rejection_does_not_consume_sequence_number(simulator, resting_events, incoming_events, expected_output,
+                                                    expected_bids, expected_asks, expected_seq_number):
+    simulator.run(resting_events)
+
+    simulator_result = [simulator.process_event(event) for event in incoming_events]
+    last_order_side = incoming_events[-1].side
+
+    assert simulator_result == expected_output
+    assert simulator.order_book.depth(Side.BID) == expected_bids
+    assert simulator.order_book.depth(Side.ASK) == expected_asks
+    assert simulator.order_book.get_top_order(last_order_side).seq_number == expected_seq_number
+
+
+@pytest.mark.parametrize(
+    "resting_events, incoming_events, expected_output, expected_bids, expected_asks", [
+        ([(2, New("ORD_0001", Side.BID, 95, 5, 1)),
+          (3, Cancel("ORD_0001", 2))],
+         [New("ORD_0001", Side.BID, 95, 3, 3)],
+         [EventResult(rejection=BusinessRejectionCode.DUPLICATE_ORDER_ID)],
+         (), ()
+         ),
+        ([(2, New("ORD_0001", Side.BID, 95, 5, 1)),
+          (3, New("ORD_0002", Side.ASK, 95, 5, 2))],
+         [New("ORD_0001", Side.BID, 95, 3, 3)],
+         [EventResult(rejection=BusinessRejectionCode.DUPLICATE_ORDER_ID)],
+         (), ()
+         ),
+        ([(2, New("ORD_0001", Side.ASK, 95, 5, 1)),
+          (3, Cancel("ORD_0001", 2))],
+         [New("ORD_0001", Side.ASK, 95, 3, 3)],
+         [EventResult(rejection=BusinessRejectionCode.DUPLICATE_ORDER_ID)],
+         (), ()
+         ),
+        ([(2, New("ORD_0001", Side.ASK, 95, 5, 1)),
+          (3, New("ORD_0002", Side.BID, 95, 5, 2))],
+         [New("ORD_0001", Side.ASK, 95, 3, 3)],
+         [EventResult(rejection=BusinessRejectionCode.DUPLICATE_ORDER_ID)],
+         (), ()
+         ),
+    ], ids=["reuse_bid_id_after_cancel", "reuse_bid_id_after_fill", "reuse_ask_id_after_cancel", "reuse_ask_id_after_fill"])
+def test_process_reused_id(simulator, resting_events, incoming_events, expected_output, expected_bids, expected_asks):
+    simulator.run(resting_events)
+
+    simulator_result = [simulator.process_event(event) for event in incoming_events]
+
+    assert simulator_result == expected_output
     assert simulator.order_book.depth(Side.BID) == expected_bids
     assert simulator.order_book.depth(Side.ASK) == expected_asks
