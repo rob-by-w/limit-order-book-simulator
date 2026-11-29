@@ -21,6 +21,6 @@ def simulator():
 def test_invariant_order_book(simulator, input_file, is_trade_expected):
     events = read_order_flow_csv(Path(__file__).parent.parent / "data" / input_file)
 
-    output_trades = replay_and_check_invariant(simulator, events)
+    output_stats = replay_and_check_invariant(simulator, events)
 
-    assert bool(output_trades) == is_trade_expected
+    assert bool(output_stats.trades) == is_trade_expected
