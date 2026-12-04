@@ -1,3 +1,4 @@
+import random
 from dataclasses import dataclass
 
 from orderbook.book import OrderBook
@@ -103,3 +104,47 @@ def replay_and_check_invariant(simulator: Simulator, events: list[tuple[int, New
         max_bid_levels=max_bid_levels,
         max_ask_levels=max_ask_levels
     )
+
+
+def generate_events(seed, n):
+    rng = random.Random(seed)
+    id_counter = 1
+    used_ids_list = []
+    events_list = []
+
+    for idx in range(1, n + 1):
+        if rng.random() < 0.8 or used_ids_list == []:
+            if used_ids_list and rng.random() < 0.05:
+                # Generate New event with used ID
+                new_order_id = rng.choice(used_ids_list)
+
+            else:
+                # Generate New event with new ID
+                new_order_id = f"ORD_{id_counter:04d}"
+                used_ids_list.append(new_order_id)
+                id_counter += 1
+
+            events_list.append(New(id=new_order_id,
+                                   side=Side.BID if rng.random() < 0.5 else Side.ASK,
+                                   price=rng.randint(90, 110),
+                                   order_quantity=rng.randint(1, 20),
+                                   timestamp=idx))
+
+        else:
+            random_roll = rng.random()
+
+            if random_roll < 0.7:
+                # Generate cancel of a recently issued ID
+                cancel_order_id = rng.choice(used_ids_list[-5:])
+
+            elif random_roll < 0.95:
+                # Generate cancel of an issued ID
+                cancel_order_id = rng.choice(used_ids_list)
+
+            else:
+                # Generate cancel of a never-issued ID
+                cancel_order_id = f"GHOST_{rng.randint(1, 1000)}"
+
+            events_list.append(Cancel(id=cancel_order_id, timestamp=idx))
+
+    return events_list
