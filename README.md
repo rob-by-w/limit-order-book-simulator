@@ -16,8 +16,11 @@ market-making systems.
 - Trades execute at the resting order's price
 - Book queries: best bid, best ask, spread, depth
 - CSV event stream processing with validation and per-line rejections
+- Single-event processing (`Simulator.process_event`) alongside batch processing (`Simulator.run`)
 - Command-line entry point with trade, rejection, and book snapshot output
 - pytest suite covering the order models, book, event parsing, matching, and end-to-end simulation
+- Invariant testing: the book is never crossed after any event, checked over the sample streams and over 100 seeded
+  random streams of 1,000 events each
 
 **Planned**
 
@@ -29,7 +32,7 @@ market-making systems.
 
 ## Install and run
 
-Requires Python 3.11+ (uses `enum.StrEnum`). Developed and tested on Python 3.14.8.
+Uses `enum.StrEnum`, so it should run on Python 3.11+, but it is only developed and tested on Python 3.14.8.
 
 ```bash
 git clone https://github.com/rob-by-w/limit-order-book-simulator.git
@@ -146,7 +149,7 @@ Sample streams in `data/`:
 | `sample_orders.csv`             | Mixed stream: trades, rejections, non-empty final book   |
 | `sample_orders_with_errors.csv` | Rows with invalid format                                 |
 | `sample_full_filled_orders.csv` | One bid fully filled by one ask; ends with an empty book |
-| `sample_header_only.csv`        | Header with no rows                                      |
+| `sample_headers_only.csv`       | Header with no rows                                      |
 | `sample_empty_zero_byte.csv`    | Intentionally 0 bytes                                    |
 
 ## Design decisions
@@ -190,7 +193,22 @@ executes at the resting order's price. Fully filled resting orders are removed f
 partially filled ones are updated in place. Any unfilled remainder rests at the order's own limit price, at the back of
 that level's queue.
 
-After every event, either the best bid is strictly below the best ask or one side is empty.
+After every event, either the best bid is strictly below the best ask or one side is empty. A bid equal to the best ask
+counts as crossed (a "locked" book), because those orders should have traded. This invariant is checked by the tests
+described under [Invariant testing](#invariant-testing).
+
+### Single-event processing
+
+`Simulator.process_event(event)` applies one `NEW` or `CANCEL` and returns an `EventResult`: the trades it produced
+(possibly several, possibly none) or a business rejection code, never both. It knows nothing about input files, so it
+takes no line number. `Simulator.run()` owns the line numbers: it passes each `NEW` / `CANCEL` to `process_event`,
+attaches the line number when it records a rejection, and records parse-time rejections itself, since those never
+reach the book. Anything other than `NEW` or `CANCEL` passed to `process_event` raises `TypeError` instead of being
+silently ignored.
+
+Handlers return results instead of writing into lists supplied by the caller. This is the same shape as a live feed
+handler (one message in, state updated, result out), and it lets tests step through events one at a time and inspect
+the live book between them.
 
 ### Separation of engine and presentation
 
@@ -204,15 +222,51 @@ pip install pytest
 python -m pytest
 ```
 
-The suite lives in `tests/`, with one file per module:
+Use `python -m pytest` rather than bare `pytest`, so the tests run under the same Python that has the package
+installed.
 
-| File                | Covers                                                         |
-|---------------------|----------------------------------------------------------------|
-| `test_order.py`     | Order, side, and level data models                             |
-| `test_book.py`      | Add, cancel, best bid/ask, spread, depth                       |
-| `test_events.py`    | CSV parsing, validation, and rejection codes                   |
-| `test_matching.py`  | Crossing, partial fills, multi-level sweeps                    |
-| `test_simulator.py` | End-to-end runs, rejections, snapshots, arrival-order priority |
+The suite lives in `tests/`:
+
+| File                | Covers                                                                                 |
+|---------------------|----------------------------------------------------------------------------------------|
+| `test_order.py`     | Order, side, and level data models                                                     |
+| `test_book.py`      | Add, cancel, best bid/ask, spread, depth                                               |
+| `test_events.py`    | CSV parsing, validation, and rejection codes                                           |
+| `test_matching.py`  | Crossing, partial fills, multi-level sweeps                                            |
+| `test_simulator.py` | End-to-end runs, `process_event` (matching, queue priority, duplicate ids, cancels)    |
+| `test_invariant.py` | Uncrossed book after every event: sample CSV streams and 100 seeded random streams     |
+| `test_generator.py` | The seeded random event generator: determinism, length, id properties                  |
+| `test_helpers.py`   | The uncrossed-book checker itself: crossed, locked, one side empty, empty book         |
+
+`tests/helpers.py` holds shared test tooling (the checker, the replay driver, and the generator). It is not a test
+file.
+
+### Invariant testing
+
+The invariant is: after every event, the best bid is strictly below the best ask, or one side is empty.
+
+- **Checker.** `assert_book_uncrossed` reads only the public `best_bid()` and `best_ask()`, so a bug in the book's
+  internals cannot fool the check in the same way it fooled the engine. It treats an empty side as "nothing to
+  compare" and reports both best prices on failure.
+- **Replay driver.** `replay_and_check_invariant` feeds events through `process_event` one at a time and runs the
+  checker after each one. A failure reports the position and content of the event that broke the book. It also
+  returns counts (new orders, duplicates, successful and rejected cancels, trades, sweeps, maximum book depth) so
+  tests can confirm the stream actually exercised the engine and did not pass vacuously.
+- **Random streams.** `generate_events(seed, n)` builds a reproducible stream from a dedicated
+  `random.Random(seed)`. About 80% of events are `NEW` and 20% are `CANCEL`, with prices from 90 to 110 so orders cross
+  often, quantities from 1 to 20, and about 5% of `NEW` events reusing an issued id. Cancels target a recently issued
+  id (70%), any issued id (25%), or an id that was never issued (5%), so they hit resting orders, old orders deep in
+  the book, filled orders, and unknown orders. The generator does not track what is resting, so it does not copy the
+  engine's logic.
+- **Reproducing a failure.** The seed is part of the test id, so a failing stream can be re-run on its own:
+
+  ```bash
+  python -m pytest "tests/test_invariant.py::test_seeded_random_stream_invariant[37]"
+  ```
+
+- **Mutation checks.** The invariant tests were checked by deliberately breaking the engine (equal prices not
+  trading, a sweep stopping after the first price level, and the best-price lookup not skipping stale heap entries)
+  and confirming that the tests fail each time.
 
 ## Project structure
 
@@ -222,15 +276,14 @@ src/orderbook/
   book.py        OrderBook: levels, cancel, best bid/ask, spread, depth
   matching.py    Matching engine for crossing limit orders
   events.py      CSV parsing, validation, rejections
-  simulator.py   Runs an event stream, returns SimulationResult
+  simulator.py   process_event for one event, run for a stream; returns SimulationResult
   __main__.py    Command-line entry point
-tests/           pytest suite
+tests/           pytest suite and shared test helpers
 data/            Sample order streams
 ```
 
 ## Future work
 
-- Test that `best bid < best ask` holds after every event in a stream
 - Benchmarks (orders/second, cancel latency)
 - Market orders, IOC / FOK, modify
 - Heap compaction
