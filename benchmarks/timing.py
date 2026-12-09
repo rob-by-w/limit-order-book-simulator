@@ -3,6 +3,10 @@
 Nothing in this file knows about order books. It only knows how to time
 things and summarize the numbers.
 """
+import statistics
+from dataclasses import dataclass
+from typing import Sequence, List
+
 
 # TODO (clock): pick ONE clock for the whole benchmark suite and define it
 #   here, so every benchmark uses the same one. Write a one-line comment
@@ -43,6 +47,20 @@ things and summarize the numbers.
 #   Edge cases: empty list, a single sample, fewer samples than a
 #   percentile needs. Decide what each case returns or raises.
 
+@dataclass(frozen=True)
+class Summary:
+    min_time: float
+    max_time: float
+    median_time: float
+    sample_count: int
+
+
+def summarize(time_list: Sequence[float]) -> Summary:
+    if len(time_list) == 0:
+        raise ValueError("Input time list is empty")
+
+    return Summary(min_time=min(time_list), max_time=max(time_list), median_time=statistics.median(time_list),
+                   sample_count=len(time_list))
 
 # TODO (environment): a function that returns a short description of the
 #   machine: Python version, OS/platform, CPU info you can get from the
