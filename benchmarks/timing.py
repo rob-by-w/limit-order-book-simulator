@@ -9,13 +9,25 @@ from dataclasses import dataclass
 from typing import TypeVar, Generic
 from collections.abc import Callable, Sequence
 
+WARM_UP_LOOP = 10
+
 # Monotonic, non-adjustable, highest-resolution clock; all timings are stored as integer nanoseconds.
 _clock = time.perf_counter_ns
 
-# TODO (timer overhead): a function that measures the cost of the timer itself
-#   by timing an EMPTY region many times.
-#   Output: the floor (e.g. the minimum) you will compare real results against.
-#   Edge case: what is the right number of samples for a stable floor?
+
+def time_overhead(sample_number: int) -> Summary:
+    if sample_number < 1:
+        raise ValueError(f"Sample number must be greater than 0, got {sample_number}")
+
+    def empty_function():
+        return None
+
+    for _ in range(WARM_UP_LOOP):
+        timer(empty_function)
+
+    output_time_list = [timer(empty_function).elapsed_ns for _ in range(sample_number)]
+
+    return summarize(output_time_list)
 
 
 T = TypeVar("T")

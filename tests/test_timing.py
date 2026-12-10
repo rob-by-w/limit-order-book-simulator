@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from timing import summarize, timer
+from timing import summarize, timer, time_overhead
 
 
 def test_summarize_unsorted_list():
@@ -96,3 +96,21 @@ def test_elapsed_time_is_integer():
     output = timer(lambda: time.sleep(0.01))
 
     assert isinstance(output.elapsed_ns, int)
+
+@pytest.mark.parametrize("sample_number", [
+    1, 5, 10
+])
+def test_time_overhead_sample_count(sample_number):
+    output = time_overhead(sample_number)
+
+    assert output.sample_count == sample_number
+    assert output.min_time <= output.median_time <= output.max_time
+    assert output.min_time >= 0
+
+
+@pytest.mark.parametrize("sample_number", [
+    -5, -1, 0
+])
+def test_time_overhead_with_invalid_sample_count(sample_number):
+    with pytest.raises(ValueError, match="Sample number must be greater than 0, got"):
+        time_overhead(sample_number)
