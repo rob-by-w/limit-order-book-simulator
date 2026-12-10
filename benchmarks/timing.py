@@ -4,16 +4,13 @@ Nothing in this file knows about order books. It only knows how to time
 things and summarize the numbers.
 """
 import statistics
+import time
 from dataclasses import dataclass
-from typing import Sequence, List
+from typing import TypeVar, Generic
+from collections.abc import Callable, Sequence
 
-
-# TODO (clock): pick ONE clock for the whole benchmark suite and define it
-#   here, so every benchmark uses the same one. Write a one-line comment
-#   explaining why you chose it (monotonic? resolution? can it jump?).
-#   Decide on the unit you store (float seconds vs integer nanoseconds)
-#   and document it. Everything downstream must use the same unit.
-
+# Monotonic, non-adjustable, highest-resolution clock; all timings are stored as integer nanoseconds.
+_clock = time.perf_counter_ns
 
 # TODO (timer overhead): a function that measures the cost of the timer itself
 #   by timing an EMPTY region many times.
@@ -21,11 +18,21 @@ from typing import Sequence, List
 #   Edge case: what is the right number of samples for a stable floor?
 
 
-# TODO (time one run): a function that times a zero-argument callable once.
-#   Input: a callable. Setup must already be done by the caller.
-#   Output: elapsed time in your chosen unit.
-#   Think: should it return the callable's own result too? Why might you
-#   need that (hint: sanity checks that the run did real work)?
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class TimerResult(Generic[T]):
+    elapsed_ns: int
+    function_output: T
+
+
+def timer(func_to_measure: Callable[[], T]) -> TimerResult[T]:
+    start_time = _clock()
+    result = func_to_measure()
+    end_time = _clock()
+
+    return TimerResult(end_time - start_time, result)
 
 
 # TODO (repeat with warm-up): a function that runs a scenario several times.
@@ -40,8 +47,6 @@ from typing import Sequence, List
 
 
 # TODO (summaries): two kinds of summary, kept separate on purpose.
-#   1) Repetitions of a whole workload (few samples, ~5-15):
-#      min, median, max (or IQR). Percentiles are meaningless at this size.
 #   2) Per-event latency samples (thousands):
 #      p50, p99, p99.9.
 #   Edge cases: empty list, a single sample, fewer samples than a

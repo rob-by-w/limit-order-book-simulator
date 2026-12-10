@@ -1,6 +1,9 @@
+import itertools
+import time
+
 import pytest
 
-from timing import summarize
+from timing import summarize, timer
 
 
 def test_summarize_unsorted_list():
@@ -59,3 +62,37 @@ def test_caller_list_is_unchanged_after_call():
     summarize(time_list)
 
     assert time_list == [3, 2, 1]
+
+
+@pytest.mark.parametrize("input_function, expected_output", [
+    (lambda: 1 + 1, 2),
+    (lambda: "abc" + "def", "abcdef"),
+    (lambda: time.sleep(0.01), None),
+])
+def test_time_pass_through_callable(input_function, expected_output):
+    output = timer(input_function)
+
+    assert output.function_output == expected_output
+
+
+def test_timer_run_callable_once():
+    output_list = []
+    count_function = itertools.count()
+
+    for _ in range(5):
+        output = timer(lambda: next(count_function))
+        output_list.append(output.function_output)
+
+    assert output_list == [0, 1, 2, 3, 4]
+
+
+def test_elapsed_time_is_greater_than_callable_required_time():
+    output = timer(lambda: time.sleep(0.01))
+
+    assert output.elapsed_ns >= 10 * 1_000_000      # 10 ms in ns
+
+
+def test_elapsed_time_is_integer():
+    output = timer(lambda: time.sleep(0.01))
+
+    assert isinstance(output.elapsed_ns, int)
