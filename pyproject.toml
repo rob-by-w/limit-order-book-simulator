@@ -8,6 +8,9 @@ version = "0.0.1"
 description = "A limit order book simulator with price-time priority matching"
 requires-python = ">=3.11"
 
+[project.optional-dependencies]
+dev = ["pytest", "mypy"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
