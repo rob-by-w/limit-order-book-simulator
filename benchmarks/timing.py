@@ -31,6 +31,7 @@ def time_overhead(sample_number: int) -> Summary:
 
 
 T = TypeVar("T")
+S = TypeVar("S")
 
 
 @dataclass(frozen=True)
@@ -47,15 +48,41 @@ def timer(func_to_measure: Callable[[], T]) -> TimerResult[T]:
     return TimerResult(end_time - start_time, result)
 
 
-# TODO (repeat with warm-up): a function that runs a scenario several times.
-#   Inputs: a "factory" that builds FRESH state (new Simulator, events),
-#   a function that times that state, number of warm-up runs, number of
-#   timed repetitions.
-#   Responsibilities:
-#     - fresh state for EVERY run, including warm-up (ids are unique per session)
-#     - building state is never inside the timed region
-#     - warm-up results are discarded
-#   Output: the list of per-repetition timings.
+def repeat_with_warm_up(factory_func: Callable[[], S], run_func: Callable[[S], T], no_of_warm_up_runs: int,
+                        no_of_timed_reps: int) -> tuple[TimerResult[T], ...]:
+    """Run a scenario repeatedly, building fresh state for every run.
+
+    For each run (warm-ups included), factory_func is called to build new
+    state, and run_func is then called with that state. Only the run_func
+    call is timed. Building the state is never inside the timed region.
+
+    Warm-up runs are executed but their timings are discarded. A warm-up
+    count of 0 skips warm-up.
+
+    Returns one TimerResult per timed repetition, in order. Each holds the
+    elapsed nanoseconds and whatever run_func returned.
+
+    Raises ValueError if no_of_warm_up_runs is negative or no_of_timed_reps
+    is less than 1. Validation happens before any factory call.
+    """
+
+    if no_of_warm_up_runs < 0:
+        raise ValueError(f"Number of warm up runs must be 0 or greater, got {no_of_warm_up_runs}")
+
+    if no_of_timed_reps <= 0:
+        raise ValueError(f"Number of timed reps must be greater than 0, got {no_of_timed_reps}")
+
+    output_list = []
+
+    for _ in range(no_of_warm_up_runs):
+        fresh_state = factory_func()
+        timer(lambda: run_func(fresh_state))
+
+    for _ in range(no_of_timed_reps):
+        fresh_state = factory_func()
+        output_list.append(timer(lambda: run_func(fresh_state)))
+
+    return tuple(output_list)
 
 
 # TODO (summaries): two kinds of summary, kept separate on purpose.

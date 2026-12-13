@@ -3,7 +3,10 @@ import time
 
 import pytest
 
-from timing import summarize, timer, time_overhead
+from timing import summarize, timer, time_overhead, repeat_with_warm_up
+
+INVALID_WARM_UP_RUN_NUM_ERROR_MSG = "Number of warm up runs must be 0 or greater, got"
+INVALID_TIMED_REP_RUN_NUM_ERROR_MSG = "Number of timed reps must be greater than 0, got"
 
 
 def test_summarize_unsorted_list():
@@ -89,13 +92,14 @@ def test_timer_run_callable_once():
 def test_elapsed_time_is_greater_than_callable_required_time():
     output = timer(lambda: time.sleep(0.01))
 
-    assert output.elapsed_ns >= 10 * 1_000_000      # 10 ms in ns
+    assert output.elapsed_ns >= 10 * 1_000_000  # 10 ms in ns
 
 
 def test_elapsed_time_is_integer():
     output = timer(lambda: time.sleep(0.01))
 
     assert isinstance(output.elapsed_ns, int)
+
 
 @pytest.mark.parametrize("sample_number", [
     1, 5, 10
@@ -114,3 +118,75 @@ def test_time_overhead_sample_count(sample_number):
 def test_time_overhead_with_invalid_sample_count(sample_number):
     with pytest.raises(ValueError, match="Sample number must be greater than 0, got"):
         time_overhead(sample_number)
+
+
+class Recorder:
+    def __init__(self):
+        self.created = []
+        self.received = []
+        self.call_count = itertools.count()
+
+    def factory(self):
+        new_object = object()
+        self.created.append(new_object)
+
+        return new_object
+
+    def run(self, object_test):
+        self.received.append(object_test)
+
+        return next(self.call_count)
+
+
+@pytest.fixture
+def recorder():
+    return Recorder()
+
+
+def test_factory_and_run_functions_are_called_during_warm_up_and_repetition(recorder):
+    repeat_with_warm_up(recorder.factory, recorder.run, 2, 3)
+
+    assert len(recorder.created) == 5
+    assert len(recorder.received) == 5
+
+
+def test_run_function_receives_new_state(recorder):
+    repeat_with_warm_up(recorder.factory, recorder.run, 2, 3)
+
+    assert all(recorder.created[idx] is recorder.received[idx] for idx in range(len(recorder.created)))
+    assert len(set(id(obj) for obj in recorder.created)) == len(recorder.created)
+
+
+def test_run_output_count_match_no_of_repetition(recorder):
+    output_list = repeat_with_warm_up(recorder.factory, recorder.run, 2, 3)
+
+    assert len(output_list) == 3
+    assert [output.function_output for output in output_list] == [2, 3, 4]
+
+
+def test_run_repeat_without_warm_up(recorder):
+    output_list = repeat_with_warm_up(recorder.factory, recorder.run, 0, 3)
+
+    assert len(output_list) == 3
+    assert [output.function_output for output in output_list] == [0, 1, 2]
+
+
+def test_run_output_elapsed_time_is_integer(recorder):
+    output_list = repeat_with_warm_up(recorder.factory, recorder.run, 2, 3)
+
+    assert all(isinstance(output.elapsed_ns, int) for output in output_list)
+
+
+@pytest.mark.parametrize("warm_up_count, repetition_count, error_message", [
+    (-1, 5, INVALID_WARM_UP_RUN_NUM_ERROR_MSG),
+    (0, -2, INVALID_TIMED_REP_RUN_NUM_ERROR_MSG),
+    (2, -1, INVALID_TIMED_REP_RUN_NUM_ERROR_MSG),
+    (2, 0, INVALID_TIMED_REP_RUN_NUM_ERROR_MSG),
+    (0, 0, INVALID_TIMED_REP_RUN_NUM_ERROR_MSG),
+    (-1, -4, INVALID_WARM_UP_RUN_NUM_ERROR_MSG)
+])
+def test_repeat_with_warm_up_with_invalid_counts(recorder, warm_up_count, repetition_count, error_message):
+    with pytest.raises(ValueError, match=error_message):
+        repeat_with_warm_up(recorder.factory, recorder.run, warm_up_count, repetition_count)
+
+    assert recorder.created == []
