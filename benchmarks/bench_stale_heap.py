@@ -6,12 +6,36 @@ occasionally be slow after a burst of cancels").
 Run (from the repo root, after `pip install -e .`):
     python benchmarks/bench_stale_heap.py
 """
+from dataclasses import dataclass
+
+from timing import timer
+from orderbook.order import Side
+from orderbook.simulator import Simulator
+
 
 # TODO (hypothesis, write it down before running): in a comment, state your
 #   prediction for how the FIRST best_bid()/best_ask() call after the burst
 #   scales with N (number of stale entries), and what result would REFUTE it.
 #   Fill this in before you see any data, then compare afterwards.
 
+
+@dataclass(frozen=True)
+class StaleHeapTrial:
+    slow_elapsed_ns: int
+    slow_best_price: int | None
+    fast_elapsed_ns: int
+    fast_best_price: int | None
+
+
+def run_trial(simulator: Simulator, side: Side) -> StaleHeapTrial:
+    book = simulator.order_book
+    best_price_function = book.best_bid if side == Side.BID else book.best_ask
+
+    slow_trial = timer(best_price_function)
+    fast_trial = timer(best_price_function)
+
+    return StaleHeapTrial(slow_elapsed_ns=slow_trial.elapsed_ns, slow_best_price=slow_trial.function_output,
+                          fast_elapsed_ns=fast_trial.elapsed_ns, fast_best_price=fast_trial.function_output)
 
 # TODO (N sweep): a list of N values, e.g. 0, 10, 100, 1_000, 10_000.
 #   N = 0 is your control: the cost of a lookup on a clean heap.
