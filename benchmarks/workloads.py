@@ -3,6 +3,9 @@
 Rule for this whole file: everything here runs BEFORE the timer starts.
 Each builder returns ready-to-time state and does no timing itself.
 """
+from orderbook.events import New, Cancel, Rejection
+from orderbook.order import Side
+from orderbook.simulator import Simulator
 
 # TODO (decision): the seeded generator lives in tests/. Decide whether to
 #   (a) import it, or (b) write a benchmark-specific generator here.
@@ -43,11 +46,43 @@ Each builder returns ready-to-time state and does no timing itself.
 #   exactly ONE path. Mixed paths give a blended, meaningless number.
 
 
-# TODO (stale-heap setup): a builder for the lazy-deletion experiment.
-#   Inputs: N (number of stale entries), side.
-#   Build order matters:
-#     1) rest one order per price (N + 1 distinct levels, uncrossed)
-#     2) cancel the N BEST levels through the public API
-#     3) nothing else touches the book (no New events, no best_*() calls)
-#   Output: the simulator, left in the stale state, with one live level behind
-#   the cancelled ones.
+BASE_QUANTITY = 1
+
+
+def stale_heap_setup(no_of_stale_entries: int, side: Side) -> Simulator:
+    if no_of_stale_entries < 0:
+        raise ValueError(f"No of stale entries is negative, got {no_of_stale_entries}")
+
+    lowest_price = no_of_stale_entries + 1
+    base_cancel_timestamp = no_of_stale_entries
+
+    simulator = Simulator()
+
+    # Rest orders worst price first, best last (bids ascending, asks descending); insertion order shapes the heap,
+    # so it affects the cost of the pops.
+    price_range = [lowest_price + price for price in range(no_of_stale_entries + 1)]
+    if side == Side.ASK:
+        price_range.reverse()
+
+    live_price = price_range[0]
+    cancel_id_list = []
+
+    for idx, price in enumerate(price_range, start=1):
+        process_event_output = simulator.process_event(New(f"ORD_{idx}", side, price, BASE_QUANTITY, idx))
+
+        if process_event_output.rejection is not None:
+            raise RuntimeError(f"New ORD_{idx} is rejected due to {process_event_output.rejection}")
+
+        if process_event_output.trades:
+            raise RuntimeError(f"New ORD_{idx} generates trades: {process_event_output.trades}")
+
+        if price != live_price:
+            cancel_id_list.append(f"ORD_{idx}")
+
+    for idx, cancel_id in enumerate(cancel_id_list, start=1):
+        process_event_output = simulator.process_event(Cancel(cancel_id, base_cancel_timestamp + 1 + idx))
+
+        if process_event_output.rejection is not None:
+            raise RuntimeError(f"Cancel {cancel_id} is rejected due to {process_event_output.rejection}")
+
+    return simulator
