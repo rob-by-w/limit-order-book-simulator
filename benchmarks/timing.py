@@ -6,6 +6,7 @@ things and summarize the numbers.
 import statistics
 import time
 from dataclasses import dataclass
+from statistics import quantiles
 from typing import TypeVar, Generic
 from collections.abc import Callable, Sequence
 
@@ -85,12 +86,6 @@ def repeat_with_warm_up(factory_func: Callable[[], S], run_func: Callable[[S], T
     return tuple(output_list)
 
 
-# TODO (summaries): two kinds of summary, kept separate on purpose.
-#   2) Per-event latency samples (thousands):
-#      p50, p99, p99.9.
-#   Edge cases: empty list, a single sample, fewer samples than a
-#   percentile needs. Decide what each case returns or raises.
-
 @dataclass(frozen=True)
 class Summary:
     min_time: float
@@ -105,6 +100,36 @@ def summarize(time_list: Sequence[float]) -> Summary:
 
     return Summary(min_time=min(time_list), max_time=max(time_list), median_time=statistics.median(time_list),
                    sample_count=len(time_list))
+
+
+@dataclass(frozen=True)
+class Percentiles:
+    p50: float
+    p99: float
+    p99_9: float
+    sample_count: int
+
+
+def percentiles(time_list: Sequence[int]) -> Percentiles:
+    """Return p50, p99 and p99.9 of the given timing samples.
+
+    Values are interpolated between neighboring samples, so a percentile can
+    be a number that never occurred (the "inclusive" method keeps every value
+    within the observed min and max).
+
+    A percentile is only meaningful with enough samples: p99 needs roughly 100
+    or more to differ from the max, and p99.9 roughly 1,000. The result carries
+    sample_count so a report can show how many samples each number rests on.
+
+    Raises ValueError if fewer than 2 samples are given. The input is not modified.
+    """
+    if len(time_list) < 2:
+        raise ValueError(f"Input samples are less than 2, got {len(time_list)} samples")
+
+    quantiles_list = quantiles(time_list, n=1000, method="inclusive")
+
+    return Percentiles(p50=quantiles_list[499], p99=quantiles_list[989], p99_9=quantiles_list[998],
+                       sample_count=len(time_list))
 
 # TODO (environment): a function that returns a short description of the
 #   machine: Python version, OS/platform, CPU info you can get from the

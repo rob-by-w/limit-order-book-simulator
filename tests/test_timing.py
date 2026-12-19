@@ -1,9 +1,10 @@
 import itertools
+import random
 import time
 
 import pytest
 
-from timing import summarize, timer, time_overhead, repeat_with_warm_up
+from timing import summarize, timer, time_overhead, repeat_with_warm_up, percentiles
 
 INVALID_WARM_UP_RUN_NUM_ERROR_MSG = "Number of warm up runs must be 0 or greater, got"
 INVALID_TIMED_REP_RUN_NUM_ERROR_MSG = "Number of timed reps must be greater than 0, got"
@@ -190,3 +191,46 @@ def test_repeat_with_warm_up_with_invalid_counts(recorder, warm_up_count, repeti
         repeat_with_warm_up(recorder.factory, recorder.run, warm_up_count, repetition_count)
 
     assert recorder.created == []
+
+
+@pytest.mark.parametrize("sample_list, expected_p50, expected_p99, expected_p99_9", [
+    (list(range(101)), 50, 99, 99.9),
+    (list(range(1, 6)), 3, 4.96, 4.996)
+
+])
+def test_percentile_output_is_correct(sample_list, expected_p50, expected_p99, expected_p99_9):
+    random.Random(0).shuffle(sample_list)
+
+    percentile_output = percentiles(sample_list)
+
+    assert percentile_output.p50 == pytest.approx(expected_p50)
+    assert percentile_output.p99 == pytest.approx(expected_p99)
+    assert percentile_output.p99_9 == pytest.approx(expected_p99_9)
+
+
+def test_percentile_sample_count_equals_input_length():
+    sample_list = list(range(100))
+    random.Random(0).shuffle(sample_list)
+
+    percentile_output = percentiles(sample_list)
+
+    assert percentile_output.sample_count == len(sample_list)
+
+
+@pytest.mark.parametrize("sample_list", [
+    [1], []
+])
+def test_percentile_less_than_two_samples(sample_list):
+    with pytest.raises(ValueError, match="Input samples are less than 2, got"):
+        percentiles(sample_list)
+
+
+def test_percentile_does_not_change_original_sample_list():
+    sample_list = list(range(100))
+    random.Random(0).shuffle(sample_list)
+
+    original_sample_list = list(sample_list)
+
+    percentiles(sample_list)
+
+    assert original_sample_list == sample_list
