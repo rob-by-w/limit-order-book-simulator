@@ -6,6 +6,7 @@ occasionally be slow after a burst of cancels").
 Run (from the repo root, after `pip install -e .`):
     python benchmarks/bench_stale_heap.py
 """
+import collections
 from dataclasses import dataclass
 
 from workloads import stale_heap_setup
@@ -15,6 +16,7 @@ from orderbook.simulator import Simulator
 
 WARM_UP_COUNT = 5
 TRIAL_COUNT = 1000
+STALE_ENTRY_COUNTS = (0, 10, 100, 1_000, 10_000)
 
 
 # HYPOTHESIS (written before any data; all claims are about medians)
@@ -62,9 +64,29 @@ def collect_trials(no_of_stale_entries: int, side: Side,
 
     return tuple(result.function_output for result in time_result)
 
+
 # TODO (N sweep): a list of N values, e.g. 0, 10, 100, 1_000, 10_000.
 #   N = 0 is your control: the cost of a lookup on a clean heap.
+def sweep(side: Side, stale_entry_list: tuple[int, ...] = STALE_ENTRY_COUNTS,
+          warm_up_count: int = WARM_UP_COUNT, trial_count: int = TRIAL_COUNT) -> dict[int, tuple[StaleHeapTrial, ...]]:
+    if len(stale_entry_list) == 0:
+        raise ValueError("Input stale entry list contains no entries")
 
+    if len(stale_entry_list) != len(set(stale_entry_list)):
+        stale_entry_duplicate = [stale_entry for stale_entry, count in collections.Counter(stale_entry_list).items() if
+                                 count > 1]
+
+        raise ValueError(f"Input stale entry list contains duplicate entries: {stale_entry_duplicate}")
+
+    negative_stale_entry = [stale_entry for stale_entry in stale_entry_list if stale_entry < 0]
+    if len(negative_stale_entry) > 0:
+        raise ValueError(f"Input stale entry list contains negative entries: {negative_stale_entry}")
+
+    time_result_dict = {}
+    for no_of_stale_entries in stale_entry_list:
+        time_result_dict[no_of_stale_entries] = collect_trials(no_of_stale_entries, side, warm_up_count, trial_count)
+
+    return time_result_dict
 
 # TODO (one trial): for a given N:
 #     1) build the stale state (workloads.py), outside the timer

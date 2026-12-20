@@ -1,9 +1,10 @@
 import itertools
+import re
 
 import pytest
 
 from workloads import stale_heap_setup
-from bench_stale_heap import run_trial, collect_trials, TRIAL_COUNT
+from bench_stale_heap import run_trial, collect_trials, sweep, TRIAL_COUNT
 from orderbook.order import Side
 from orderbook.simulator import Simulator
 
@@ -128,3 +129,75 @@ def test_collect_trials_default_trial_count():
     trial_result = collect_trials(0, Side.BID)
 
     assert len(trial_result) == TRIAL_COUNT
+
+
+@pytest.mark.parametrize("stale_entry_list, side", [
+    ((0, 3, 5), Side.BID),
+    ((0, 3, 5), Side.ASK),
+])
+def test_sweep_output_dict_keys_match_input_stale_heap_entries(stale_entry_list, side):
+    sweep_result = sweep(side, stale_entry_list, 3, 5)
+
+    assert tuple(sweep_result) == stale_entry_list
+
+
+@pytest.mark.parametrize("stale_entry_list, side, trial_count", [
+    ((0, 3, 5), Side.BID, 5),
+    ((0, 3, 5), Side.ASK, 5),
+])
+def test_every_sweep_entry_matches_input_trial_count(stale_entry_list, side, trial_count):
+    sweep_result = sweep(side, stale_entry_list, 3, trial_count)
+
+    for result in sweep_result.values():
+        assert len(result) == trial_count
+
+
+@pytest.mark.parametrize("stale_entry_list, side, expected_prices", [
+    ((0, 3, 5), Side.BID, {0: 1, 3: 4, 5: 6}),
+    ((0, 3, 5), Side.ASK, {0: 1, 3: 7, 5: 11}),
+])
+def test_sweep_result_price_follow_each_stale_entry(stale_entry_list, side, expected_prices):
+    trial_count = 5
+
+    sweep_result = sweep(side, stale_entry_list, 3, trial_count)
+
+    assert tuple(sweep_result) == tuple(expected_prices)
+
+    for no_of_stale_entries, result_list in sweep_result.items():
+        assert len(result_list) == trial_count
+
+        for result in result_list:
+            assert result.slow_best_price == expected_prices[no_of_stale_entries]
+            assert result.fast_best_price == expected_prices[no_of_stale_entries]
+
+
+@pytest.mark.parametrize("stale_entry_list, side, duplicate_entry", [
+    ((0, 3, 5, 3), Side.BID, [3]),
+    ((0, 1, 1, 5, 3), Side.BID, [1]),
+    ((0, 0), Side.BID, [0]),
+    ((0, 3, 5, 3), Side.ASK, [3]),
+    ((0, 1, 1, 5, 3), Side.ASK, [1]),
+    ((0, 0), Side.ASK, [0]),
+])
+def test_sweep_with_duplicate_stale_entries(stale_entry_list, side, duplicate_entry):
+    with pytest.raises(ValueError,
+                       match=re.escape(f"Input stale entry list contains duplicate entries: {duplicate_entry}")):
+        sweep(side, stale_entry_list, 3, 5)
+
+
+@pytest.mark.parametrize("stale_entry_list, side, negative_entry", [
+    ((0, 3, 5, -10), Side.BID, [-10]),
+    ((0, 3, 5, -10), Side.ASK, [-10]),
+])
+def test_sweep_with_negative_stale_entry(stale_entry_list, side, negative_entry):
+    with pytest.raises(ValueError,
+                       match=re.escape(f"Input stale entry list contains negative entries: {negative_entry}")):
+        sweep(side, stale_entry_list, 3, 5)
+
+
+@pytest.mark.parametrize("side", [
+    Side.BID, Side.ASK
+])
+def test_sweep_with_empty_stale_entry_list(side):
+    with pytest.raises(ValueError, match="Input stale entry list contains no entries"):
+        sweep(side, [], 3, 5)
