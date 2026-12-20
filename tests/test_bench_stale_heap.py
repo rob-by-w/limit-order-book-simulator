@@ -3,7 +3,7 @@ import itertools
 import pytest
 
 from workloads import stale_heap_setup
-from bench_stale_heap import run_trial
+from bench_stale_heap import run_trial, collect_trials, TRIAL_COUNT
 from orderbook.order import Side
 from orderbook.simulator import Simulator
 
@@ -98,3 +98,33 @@ def test_trial_time_result_is_non_negative_integer(no_of_stale_heap_entries, sid
 
     assert trial_result.slow_elapsed_ns >= 0
     assert trial_result.fast_elapsed_ns >= 0
+
+
+@pytest.mark.parametrize("no_of_stale_heap_entries, side, warm_up_count, trial_count", [
+    (10, Side.BID, 2, 3),
+    (10, Side.ASK, 2, 3),
+])
+def test_collect_trials_return_exact_number_of_trials(no_of_stale_heap_entries, side, warm_up_count, trial_count):
+    trial_result = collect_trials(no_of_stale_heap_entries, side, warm_up_count, trial_count)
+
+    assert len(trial_result) == trial_count
+
+
+@pytest.mark.parametrize("no_of_stale_heap_entries, side, expected_price", [
+    (5, Side.BID, 6),
+    (0, Side.BID, 1),
+    (5, Side.ASK, 11),
+    (0, Side.ASK, 1),
+])
+def test_collect_trials_return_correct_price(no_of_stale_heap_entries, side, expected_price):
+    trial_result = collect_trials(no_of_stale_heap_entries, side)
+
+    assert len(trial_result) == TRIAL_COUNT
+    assert all([result.slow_best_price == expected_price for result in trial_result])
+    assert all([result.fast_best_price == expected_price for result in trial_result])
+
+
+def test_collect_trials_default_trial_count():
+    trial_result = collect_trials(0, Side.BID)
+
+    assert len(trial_result) == TRIAL_COUNT

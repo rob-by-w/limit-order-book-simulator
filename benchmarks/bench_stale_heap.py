@@ -8,9 +8,13 @@ Run (from the repo root, after `pip install -e .`):
 """
 from dataclasses import dataclass
 
-from timing import timer
+from workloads import stale_heap_setup
+from timing import timer, repeat_with_warm_up
 from orderbook.order import Side
 from orderbook.simulator import Simulator
+
+WARM_UP_COUNT = 5
+TRIAL_COUNT = 1000
 
 
 # TODO (hypothesis, write it down before running): in a comment, state your
@@ -36,6 +40,14 @@ def run_trial(simulator: Simulator, side: Side) -> StaleHeapTrial:
 
     return StaleHeapTrial(slow_elapsed_ns=slow_trial.elapsed_ns, slow_best_price=slow_trial.function_output,
                           fast_elapsed_ns=fast_trial.elapsed_ns, fast_best_price=fast_trial.function_output)
+
+
+def collect_trials(no_of_stale_entries: int, side: Side,
+                   warm_up_count: int = WARM_UP_COUNT, trial_count: int = TRIAL_COUNT) -> tuple[StaleHeapTrial, ...]:
+    time_result = repeat_with_warm_up(lambda: stale_heap_setup(no_of_stale_entries, side),
+                                      lambda simulator: run_trial(simulator, side), warm_up_count, trial_count)
+
+    return tuple(result.function_output for result in time_result)
 
 # TODO (N sweep): a list of N values, e.g. 0, 10, 100, 1_000, 10_000.
 #   N = 0 is your control: the cost of a lookup on a clean heap.
