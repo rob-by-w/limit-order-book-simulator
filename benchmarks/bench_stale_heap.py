@@ -17,11 +17,24 @@ WARM_UP_COUNT = 5
 TRIAL_COUNT = 1000
 
 
-# TODO (hypothesis, write it down before running): in a comment, state your
-#   prediction for how the FIRST best_bid()/best_ask() call after the burst
-#   scales with N (number of stale entries), and what result would REFUTE it.
-#   Fill this in before you see any data, then compare afterwards.
-
+# HYPOTHESIS (written before any data; all claims are about medians)
+# Per-entry cost = (slow median at N - slow median at N = 0) / N.
+# 1. Slow call: the first best_*() after the burst pops N stale entries, so total
+#    time grows near-linearly with N. Estimated from measured pieces (ordered heap):
+#      N = 100:    heappop 103.8 ns + 22.7 ns other loop-body work = ~126 ns per entry
+#      N = 10,000: heappop 209.5 ns + 22.7 ns                      = ~232 ns per entry
+#    Allowed band (1.5x either side): N = 100: 85-190 ns; N = 10,000: 155-350 ns.
+#    Per-entry cost rises with N because heappop is O(log n): the expected ratio
+#    (N = 10,000 over N = 100) is about 1.8. N = 10 is dominated by fixed overhead
+#    and is not used in the thresholds.
+# 2. Fast call: within 2 ticks (~84 ns) of the N = 0 slow call median, at every N.
+# 3. Bids and asks behave the same (same code path apart from the sign).
+# REFUTED IF:
+#   (a) per-entry cost falls outside the band above at N = 100 or N = 10,000
+#       (flat time included, since that gives a per-entry cost near 0),
+#   (b) the ratio of per-entry cost, N = 10,000 over N = 100, is outside 1.2-3.0,
+#   (c) the fast median at any N is more than 2 ticks above the N = 0 slow median,
+#   (d) bid and ask slow medians differ by more than 15% at the same N >= 1,000.
 
 @dataclass(frozen=True)
 class StaleHeapTrial:
