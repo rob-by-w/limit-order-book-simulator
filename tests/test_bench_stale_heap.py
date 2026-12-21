@@ -4,7 +4,9 @@ import re
 import pytest
 
 from workloads import stale_heap_setup
-from bench_stale_heap import TRIAL_COUNT, StaleHeapTrial, run_trial, collect_trials, sweep, check_live_prices
+from bench_stale_heap import TRIAL_COUNT, NO_SWEEP_RESULT_ERROR_MSG, StaleHeapTrial, StaleHeapTrialSummary, run_trial, \
+    collect_trials, sweep, \
+    check_live_prices, summarize_stale_heap_sweep
 
 from orderbook.order import Side
 from orderbook.simulator import Simulator
@@ -204,8 +206,9 @@ def test_sweep_with_empty_stale_entry_list(side):
         sweep(side, [], 3, 5)
 
 
-def make_trial(slow_price, fast_price):
-    return StaleHeapTrial(slow_elapsed_ns=0, slow_best_price=slow_price, fast_elapsed_ns=0, fast_best_price=fast_price)
+def make_trial(slow_price, fast_price, slow_elapsed_time=0, fast_elapsed_time=0):
+    return StaleHeapTrial(slow_elapsed_ns=slow_elapsed_time, slow_best_price=slow_price,
+                          fast_elapsed_ns=fast_elapsed_time, fast_best_price=fast_price)
 
 
 @pytest.mark.parametrize("sweep_result, side", [
@@ -319,3 +322,100 @@ def test_check_live_prices_reject_empty_sweep_result(side):
 def test_check_live_prices_reject_empty_trial_result(sweep_result, side, empty_key):
     with pytest.raises(ValueError, match=f"Trial results for N={empty_key} contain no entries"):
         check_live_prices(sweep_result, side)
+
+
+@pytest.mark.parametrize("sweep_result, expected_output_dict", [
+    ({0: (make_trial(1, 1, 300, 30), make_trial(1, 1, 100, 10), make_trial(1, 1, 200, 20)),
+      10: (make_trial(1, 1, 1400, 140), make_trial(1, 1, 1200, 120), make_trial(1, 1, 1300, 130))},
+     {0: StaleHeapTrialSummary(
+         no_of_stale_entries=0,
+         sample_count=3,
+         slow_median_ns=200,
+         slow_p99_ns=pytest.approx(298),
+         fast_median_ns=20,
+         fast_p99_ns=pytest.approx(29.8),
+         per_entry_cost_ns=None
+     ), 10: StaleHeapTrialSummary(
+         no_of_stale_entries=10,
+         sample_count=3,
+         slow_median_ns=1300,
+         slow_p99_ns=pytest.approx(1398),
+         fast_median_ns=130,
+         fast_p99_ns=pytest.approx(139.8),
+         per_entry_cost_ns=110
+     )}
+     )
+])
+def test_summarize_stale_heap_sweep_return_correct_output(sweep_result, expected_output_dict):
+    output_list = summarize_stale_heap_sweep(sweep_result)
+
+    assert len(output_list) == len(sweep_result)
+    for output in output_list:
+        assert output == expected_output_dict[output.no_of_stale_entries]
+
+
+@pytest.mark.parametrize("sweep_result", [
+    {5: (make_trial(1, 1, 300, 30), make_trial(1, 1, 100, 10), make_trial(1, 1, 200, 20)),
+     10: (make_trial(1, 1, 1400, 140), make_trial(1, 1, 1200, 120), make_trial(1, 1, 1300, 130))},
+])
+def test_summarize_stale_heap_sweep_without_baseline_return_none_per_entry_cost(sweep_result):
+    output_list = summarize_stale_heap_sweep(sweep_result)
+
+    assert len(output_list) == len(sweep_result)
+    for output in output_list:
+        assert output.per_entry_cost_ns is None
+
+
+@pytest.mark.parametrize("sweep_result, expected_per_entry_cost", [
+    ({10: (make_trial(1, 1, 1400, 140), make_trial(1, 1, 1200, 120), make_trial(1, 1, 1300, 130)),
+      0: (make_trial(1, 1, 300, 30), make_trial(1, 1, 100, 10), make_trial(1, 1, 200, 20))},
+     {10: 110, 0: None}),
+    ({10: (make_trial(1, 1, 1400, 140), make_trial(1, 1, 1200, 120), make_trial(1, 1, 1300, 130)),
+      5: (make_trial(1, 1, 600, 60), make_trial(1, 1, 800, 80), make_trial(1, 1, 700, 70)),
+      0: (make_trial(1, 1, 300, 30), make_trial(1, 1, 100, 10), make_trial(1, 1, 200, 20))},
+     {10: 110, 5: 100, 0: None}),
+])
+def test_summarize_stale_heap_sweep_with_baseline_is_not_first_result(sweep_result, expected_per_entry_cost):
+    output_list = summarize_stale_heap_sweep(sweep_result)
+
+    assert len(output_list) == len(sweep_result)
+    for output in output_list:
+        assert output.per_entry_cost_ns == expected_per_entry_cost[output.no_of_stale_entries]
+
+
+@pytest.mark.parametrize("sweep_result, expected_no_of_stale_entries, expected_sample_count", [
+    ({0: (make_trial(1, 1, 300, 30), make_trial(1, 1, 100, 10), make_trial(1, 1, 200, 20)),
+      10: (make_trial(1, 1, 1200, 120), make_trial(1, 1, 1300, 130))},
+     (0, 10), (3, 2)),
+    ({0: (make_trial(1, 1, 300, 30), make_trial(1, 1, 100, 10), make_trial(1, 1, 200, 20)),
+      5: (make_trial(1, 1, 600, 60), make_trial(1, 1, 800, 80), make_trial(1, 1, 700, 70), make_trial(1, 1, 700, 70)),
+      10: (make_trial(1, 1, 1200, 120), make_trial(1, 1, 1300, 130))},
+     (0, 5, 10), (3, 4, 2)),
+])
+def test_summarize_stale_heap_sweep_return_in_sweep_result_order(sweep_result, expected_no_of_stale_entries,
+                                                                 expected_sample_count):
+    output_list = summarize_stale_heap_sweep(sweep_result)
+
+    assert len(output_list) == len(sweep_result)
+    for idx, output in enumerate(output_list):
+        assert output.no_of_stale_entries == expected_no_of_stale_entries[idx]
+        assert output.sample_count == expected_sample_count[idx]
+
+
+def test_summarize_stale_heap_sweep_with_empty_sweep_result_raise_value_error():
+    with pytest.raises(ValueError, match=NO_SWEEP_RESULT_ERROR_MSG):
+        summarize_stale_heap_sweep({})
+
+
+@pytest.mark.parametrize("sweep_result, empty_entry", [
+    ({0: (),
+      10: (make_trial(1, 1, 1200, 120), make_trial(1, 1, 1300, 130))},
+     0),
+    ({0: (make_trial(1, 1, 300, 30), make_trial(1, 1, 100, 10), make_trial(1, 1, 200, 20)),
+      5: (),
+      10: (make_trial(1, 1, 1200, 120), make_trial(1, 1, 1300, 130))},
+     5)
+])
+def test_summarize_stale_heap_sweep_with_empty_trial_result_raise_value_error(sweep_result, empty_entry):
+    with pytest.raises(ValueError, match=f"Trial results for N={empty_entry} contain no entries"):
+        summarize_stale_heap_sweep(sweep_result)

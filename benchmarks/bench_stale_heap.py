@@ -10,13 +10,15 @@ import collections
 from dataclasses import dataclass
 
 from workloads import stale_heap_setup
-from timing import timer, repeat_with_warm_up
+from timing import timer, repeat_with_warm_up, summarize, percentiles
 from orderbook.order import Side
 from orderbook.simulator import Simulator
 
 WARM_UP_COUNT = 5
 TRIAL_COUNT = 1000
 STALE_ENTRY_COUNTS = (0, 10, 100, 1_000, 10_000)
+
+NO_SWEEP_RESULT_ERROR_MSG = "Sweep result contains no entries"
 
 
 # HYPOTHESIS (written before any data; all claims are about medians)
@@ -46,6 +48,9 @@ class StaleHeapTrial:
     fast_best_price: int | None
 
 
+SweepResult = dict[int, tuple[StaleHeapTrial, ...]]
+
+
 def run_trial(simulator: Simulator, side: Side) -> StaleHeapTrial:
     book = simulator.order_book
     best_price_function = book.best_bid if side == Side.BID else book.best_ask
@@ -66,7 +71,7 @@ def collect_trials(no_of_stale_entries: int, side: Side,
 
 
 def sweep(side: Side, stale_entry_list: tuple[int, ...] = STALE_ENTRY_COUNTS,
-          warm_up_count: int = WARM_UP_COUNT, trial_count: int = TRIAL_COUNT) -> dict[int, tuple[StaleHeapTrial, ...]]:
+          warm_up_count: int = WARM_UP_COUNT, trial_count: int = TRIAL_COUNT) -> SweepResult:
     if len(stale_entry_list) == 0:
         raise ValueError("Input stale entry list contains no entries")
 
@@ -87,9 +92,9 @@ def sweep(side: Side, stale_entry_list: tuple[int, ...] = STALE_ENTRY_COUNTS,
     return time_result_dict
 
 
-def check_live_prices(sweep_result: dict[int, tuple[StaleHeapTrial, ...]], side: Side) -> None:
+def check_live_prices(sweep_result: SweepResult, side: Side) -> None:
     if len(sweep_result) == 0:
-        raise ValueError("Sweep result contains no entries")
+        raise ValueError(NO_SWEEP_RESULT_ERROR_MSG)
 
     for no_of_stale_entries, trial_result_list in sweep_result.items():
         if len(trial_result_list) == 0:
@@ -110,28 +115,57 @@ def check_live_prices(sweep_result: dict[int, tuple[StaleHeapTrial, ...]], side:
 
     return None
 
-# TODO (one trial): for a given N:
-#     1) build the stale state (workloads.py), outside the timer
-#     2) time ONE call to best_bid() (or best_ask()) -> "slow call" sample
-#     3) time a SECOND call immediately after -> "fast call" sample
-#   Nothing else sits inside the timed region.
-#   Per-event timing is correct here: use the timer helper from timing.py.
-#   Think: should the first and second call be on the same side?
+
+@dataclass(frozen=True)
+class StaleHeapTrialSummary:
+    no_of_stale_entries: int
+    sample_count: int
+    slow_median_ns: float
+    slow_p99_ns: float
+    fast_median_ns: float
+    fast_p99_ns: float
+    per_entry_cost_ns: float | None
 
 
-# TODO (sanity check, once, OUTSIDE the timing): before trusting any number,
-#   peek at the private heap size and confirm it holds N stale entries
-#   (plus the live ones). Confirm the first call removed them and the
-#   second found a clean top. Reaching into internals is acceptable for
-#   verifying setup, never for the timed code.
-#   Also confirm the returned price is the expected live level, not None.
+def summarize_stale_heap_sweep(sweep_result: SweepResult) -> tuple[
+    StaleHeapTrialSummary, ...]:
+    if len(sweep_result) == 0:
+        raise ValueError(NO_SWEEP_RESULT_ERROR_MSG)
 
+    output_list = []
+    baseline_time = None
 
-# TODO (repetitions): one setup gives exactly two samples, so repeat the
-#   whole trial many times, each with a freshly built book.
-#   Choose the number of trials per N (percentiles need many samples).
-#   Warm up first, discard the warm-up trials.
+    for no_of_stale_entries, trial_result_list in sweep_result.items():
+        if len(trial_result_list) == 0:
+            raise ValueError(f"Trial results for N={no_of_stale_entries} contain no entries")
 
+    if 0 in sweep_result:
+        baseline_slow_time_list = [baseline_result.slow_elapsed_ns for baseline_result in sweep_result[0]]
+        baseline_time = summarize(baseline_slow_time_list).median_time
+
+    for no_of_stale_entries, trial_result_list in sweep_result.items():
+        sample_count = len(trial_result_list)
+        per_entry_cost = None
+
+        baseline_slow_time_list = [trial_result.slow_elapsed_ns for trial_result in trial_result_list]
+        fast_time_list = [trial_result.fast_elapsed_ns for trial_result in trial_result_list]
+
+        slow_time_median = summarize(baseline_slow_time_list).median_time
+
+        if baseline_time is not None and no_of_stale_entries > 0:
+            per_entry_cost = (slow_time_median - baseline_time) / no_of_stale_entries
+
+        output_list.append(StaleHeapTrialSummary(
+            no_of_stale_entries=no_of_stale_entries,
+            sample_count=sample_count,
+            slow_median_ns=slow_time_median,
+            slow_p99_ns=percentiles(baseline_slow_time_list).p99,
+            fast_median_ns=summarize(fast_time_list).median_time,
+            fast_p99_ns=percentiles(fast_time_list).p99,
+            per_entry_cost_ns=per_entry_cost
+        ))
+
+    return tuple(output_list)
 
 # TODO (baselines): measure two floors and subtract or report them:
 #     - pure timer overhead (empty region, from timing.py)
