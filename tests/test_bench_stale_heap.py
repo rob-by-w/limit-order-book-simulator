@@ -4,7 +4,8 @@ import re
 import pytest
 
 from workloads import stale_heap_setup
-from bench_stale_heap import run_trial, collect_trials, sweep, TRIAL_COUNT
+from bench_stale_heap import TRIAL_COUNT, StaleHeapTrial, run_trial, collect_trials, sweep, check_live_prices
+
 from orderbook.order import Side
 from orderbook.simulator import Simulator
 
@@ -201,3 +202,120 @@ def test_sweep_with_negative_stale_entry(stale_entry_list, side, negative_entry)
 def test_sweep_with_empty_stale_entry_list(side):
     with pytest.raises(ValueError, match="Input stale entry list contains no entries"):
         sweep(side, [], 3, 5)
+
+
+def make_trial(slow_price, fast_price):
+    return StaleHeapTrial(slow_elapsed_ns=0, slow_best_price=slow_price, fast_elapsed_ns=0, fast_best_price=fast_price)
+
+
+@pytest.mark.parametrize("sweep_result, side", [
+    ({0: (make_trial(1, 1), make_trial(1, 1)),
+      3: (make_trial(4, 4), make_trial(4, 4)), }, Side.BID),
+    ({0: (make_trial(1, 1), make_trial(1, 1)),
+      3: (make_trial(7, 7), make_trial(7, 7)), }, Side.ASK)
+])
+def test_check_live_prices_return_none_for_correct_input(sweep_result, side):
+    assert check_live_prices(sweep_result, side) is None
+
+
+@pytest.mark.parametrize("sweep_result, side, wrong_n, wrong_trial_number, wrong_price, expected_price", [
+    ({0: (make_trial(1, 1), make_trial(3, 1))},
+     Side.BID, 0, 2, 3, 1),
+    ({3: (make_trial(1, 4), make_trial(4, 4))},
+     Side.BID, 3, 1, 1, 4),
+    ({0: (make_trial(1, 1), make_trial(1, 1)),
+      3: (make_trial(4, 4), make_trial(3, 4))},
+     Side.BID, 3, 2, 3, 4),
+    ({0: (make_trial(1, 1), make_trial(3, 1))},
+     Side.ASK, 0, 2, 3, 1),
+    ({3: (make_trial(1, 7), make_trial(7, 7))},
+     Side.ASK, 3, 1, 1, 7),
+    ({0: (make_trial(1, 1), make_trial(1, 1)),
+      3: (make_trial(7, 7), make_trial(3, 7))},
+     Side.ASK, 3, 2, 3, 7),
+])
+def test_check_live_prices_raise_runtime_error_for_wrong_slow_price(sweep_result, side, wrong_n, wrong_trial_number,
+                                                                    wrong_price, expected_price):
+    with pytest.raises(RuntimeError,
+                       match=f"Slow best price is not same as expected price for N={wrong_n}, trial number="
+                             f"{wrong_trial_number}, slow best price={wrong_price}, expected={expected_price}"):
+        check_live_prices(sweep_result, side)
+
+
+@pytest.mark.parametrize("sweep_result, side, wrong_n, wrong_trial_number, wrong_price, expected_price", [
+    ({0: (make_trial(1, 1), make_trial(1, 3))},
+     Side.BID, 0, 2, 3, 1),
+    ({3: (make_trial(4, 1), make_trial(4, 4))},
+     Side.BID, 3, 1, 1, 4),
+    ({0: (make_trial(1, 1), make_trial(1, 1)),
+      3: (make_trial(4, 4), make_trial(4, 3))},
+     Side.BID, 3, 2, 3, 4),
+    ({0: (make_trial(1, 1), make_trial(1, 3))},
+     Side.ASK, 0, 2, 3, 1),
+    ({3: (make_trial(7, 1), make_trial(7, 7))},
+     Side.ASK, 3, 1, 1, 7),
+    ({0: (make_trial(1, 1), make_trial(1, 1)),
+      3: (make_trial(7, 7), make_trial(7, 3))},
+     Side.ASK, 3, 2, 3, 7),
+])
+def test_check_live_prices_raise_runtime_error_for_wrong_fast_price(sweep_result, side, wrong_n, wrong_trial_number,
+                                                                    wrong_price, expected_price):
+    with pytest.raises(RuntimeError,
+                       match=f"Fast best price is not same as expected price for N={wrong_n}, trial number="
+                             f"{wrong_trial_number}, fast best price={wrong_price}, expected={expected_price}"):
+        check_live_prices(sweep_result, side)
+
+
+@pytest.mark.parametrize("sweep_result, side, wrong_n, wrong_trial_number, expected_price", [
+    ({0: (make_trial(1, 1), make_trial(None, 1))},
+     Side.BID, 0, 2, 1),
+    ({3: (make_trial(None, 4), make_trial(4, 4))},
+     Side.BID, 3, 1, 4),
+    ({0: (make_trial(1, 1), make_trial(None, 1))},
+     Side.ASK, 0, 2, 1),
+    ({3: (make_trial(None, 7), make_trial(7, 7))},
+     Side.ASK, 3, 1, 7),
+])
+def test_check_live_prices_raise_runtime_error_for_none_slow_price(sweep_result, side, wrong_n, wrong_trial_number,
+                                                                   expected_price):
+    with pytest.raises(RuntimeError,
+                       match=f"Slow best price is not same as expected price for N={wrong_n}, trial number="
+                             f"{wrong_trial_number}, slow best price=None, expected={expected_price}"):
+        check_live_prices(sweep_result, side)
+
+
+@pytest.mark.parametrize("sweep_result, side, wrong_n, wrong_trial_number, expected_price", [
+    ({0: (make_trial(1, 1), make_trial(1, None))},
+     Side.BID, 0, 2, 1),
+    ({3: (make_trial(4, None), make_trial(4, 4))},
+     Side.BID, 3, 1, 4),
+    ({0: (make_trial(1, 1), make_trial(1, None))},
+     Side.ASK, 0, 2, 1),
+    ({3: (make_trial(7, None), make_trial(7, 7))},
+     Side.ASK, 3, 1, 7),
+])
+def test_check_live_prices_raise_runtime_error_for_none_fast_price(sweep_result, side, wrong_n, wrong_trial_number,
+                                                                   expected_price):
+    with pytest.raises(RuntimeError,
+                       match=f"Fast best price is not same as expected price for N={wrong_n}, trial number="
+                             f"{wrong_trial_number}, fast best price=None, expected={expected_price}"):
+        check_live_prices(sweep_result, side)
+
+
+@pytest.mark.parametrize("side", [Side.BID, Side.ASK])
+def test_check_live_prices_reject_empty_sweep_result(side):
+    with pytest.raises(ValueError, match="Sweep result contains no entries"):
+        check_live_prices({}, side)
+
+
+@pytest.mark.parametrize("sweep_result, side, empty_key", [
+    ({0: ()}, Side.BID, 0),
+    ({0: (make_trial(1, 1), make_trial(1, 1)),
+      3: ()}, Side.BID, 3),
+    ({0: ()}, Side.ASK, 0),
+    ({0: (make_trial(1, 1), make_trial(1, 1)),
+      3: ()}, Side.ASK, 3),
+])
+def test_check_live_prices_reject_empty_trial_result(sweep_result, side, empty_key):
+    with pytest.raises(ValueError, match=f"Trial results for N={empty_key} contain no entries"):
+        check_live_prices(sweep_result, side)

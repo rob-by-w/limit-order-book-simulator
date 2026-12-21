@@ -65,8 +65,6 @@ def collect_trials(no_of_stale_entries: int, side: Side,
     return tuple(result.function_output for result in time_result)
 
 
-# TODO (N sweep): a list of N values, e.g. 0, 10, 100, 1_000, 10_000.
-#   N = 0 is your control: the cost of a lookup on a clean heap.
 def sweep(side: Side, stale_entry_list: tuple[int, ...] = STALE_ENTRY_COUNTS,
           warm_up_count: int = WARM_UP_COUNT, trial_count: int = TRIAL_COUNT) -> dict[int, tuple[StaleHeapTrial, ...]]:
     if len(stale_entry_list) == 0:
@@ -87,6 +85,30 @@ def sweep(side: Side, stale_entry_list: tuple[int, ...] = STALE_ENTRY_COUNTS,
         time_result_dict[no_of_stale_entries] = collect_trials(no_of_stale_entries, side, warm_up_count, trial_count)
 
     return time_result_dict
+
+
+def check_live_prices(sweep_result: dict[int, tuple[StaleHeapTrial, ...]], side: Side) -> None:
+    if len(sweep_result) == 0:
+        raise ValueError("Sweep result contains no entries")
+
+    for no_of_stale_entries, trial_result_list in sweep_result.items():
+        if len(trial_result_list) == 0:
+            raise ValueError(f"Trial results for N={no_of_stale_entries} contain no entries")
+
+        expected_price = no_of_stale_entries + 1 if side == Side.BID else 2 * no_of_stale_entries + 1
+
+        for idx, trial_result in enumerate(trial_result_list, start=1):
+            if trial_result.slow_best_price != expected_price:
+                raise RuntimeError(
+                    f"Slow best price is not same as expected price for N={no_of_stale_entries}, trial number={idx}, "
+                    f"slow best price={trial_result.slow_best_price}, expected={expected_price}")
+
+            if trial_result.fast_best_price != expected_price:
+                raise RuntimeError(
+                    f"Fast best price is not same as expected price for N={no_of_stale_entries}, trial number={idx}, "
+                    f"fast best price={trial_result.fast_best_price}, expected={expected_price}")
+
+    return None
 
 # TODO (one trial): for a given N:
 #     1) build the stale state (workloads.py), outside the timer
