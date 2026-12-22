@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from timing import summarize, timer, time_overhead, repeat_with_warm_up, percentiles
+from timing import summarize, timer, time_overhead, repeat_with_warm_up, percentiles, format_time_ns
 
 INVALID_WARM_UP_RUN_NUM_ERROR_MSG = "Number of warm up runs must be 0 or greater, got"
 INVALID_TIMED_REP_RUN_NUM_ERROR_MSG = "Number of timed reps must be greater than 0, got"
@@ -234,3 +234,114 @@ def test_percentile_does_not_change_original_sample_list():
     percentiles(sample_list)
 
     assert original_sample_list == sample_list
+
+
+@pytest.mark.parametrize("time_ns, expected_output", [
+    (42, "42 ns"),
+    (1_234, "1.23 us"),
+    (500_000, "500.00 us"),
+    (1_234_567, "1.23 ms"),
+    (33_000_000, "33.00 ms"),
+    (1_234_567_890, "1.23 s"),
+    (33_000_001_890, "33.00 s"),
+    (2_000_000_000_000, "2000.00 s")
+])
+def test_format_time_ns_return_correct_unit(time_ns, expected_output):
+    output = format_time_ns(time_ns)
+
+    assert output == expected_output
+
+
+@pytest.mark.parametrize("time_ns, expected_output", [
+    (994, "994 ns"),
+    (995, "995 ns"),
+    (999, "999 ns"),
+    (1_000, "1.00 us"),
+    (996_000, "996.00 us"),
+    (999_000, "999.00 us"),
+    (999_107, "999.11 us"),
+    (999_994, "999.99 us"),
+    (999_996, "1.00 ms"),
+    (1_000_000, "1.00 ms"),
+    (999_994_005, "999.99 ms"),
+    (999_999_999, "1.00 s"),
+    (1_000_000_000, "1.00 s"),
+    (-996_000, "-996.00 us"),
+    (-999_107, "-999.11 us"),
+    (-999_994, "-999.99 us"),
+    (-999_996, "-1.00 ms"),
+    (-999_999_999, "-1.00 s"),
+    (999_000_000_005, "999.00 s"),
+    (999_996_000_000, "1000.00 s")
+])
+def test_format_time_ns_boundaries(time_ns, expected_output):
+    output = format_time_ns(time_ns)
+
+    assert output == expected_output
+
+
+def test_format_time_ns_return_na_for_none():
+    output = format_time_ns(None)
+    assert output == "n/a"
+
+
+@pytest.mark.parametrize("time_ns, expected_output", [
+    (-42, "-42 ns"),
+    (-1_234, "-1.23 us"),
+    (-500_000, "-500.00 us"),
+    (-1_234_567, "-1.23 ms"),
+    (-33_000_000, "-33.00 ms"),
+    (-1_234_567_890, "-1.23 s"),
+    (-33_000_001_890, "-33.00 s"),
+])
+def test_format_time_ns_with_negative_input(time_ns, expected_output):
+    output = format_time_ns(time_ns)
+
+    assert output == expected_output
+
+
+@pytest.mark.parametrize("time_ns, expected_output", [
+    (29.8, "30 ns"),
+    (228.6583, "229 ns"),
+    (1.2340, "1 ns"),
+    (999.4, "999 ns"),
+    (999.6, "1.00 us"),
+    (-29.8, "-30 ns"),
+    (-228.6583, "-229 ns"),
+    (-1.2340, "-1 ns"),
+    (-999.6, "-1.00 us"),
+])
+def test_format_time_ns_with_float_ns(time_ns, expected_output):
+    output = format_time_ns(time_ns)
+
+    assert output == expected_output
+
+
+@pytest.mark.parametrize("time_ns", [
+    0, -0.0, 0.4, -0.4
+])
+def test_format_time_ns_with_zero_ns(time_ns):
+    output = format_time_ns(time_ns)
+
+    assert output == "0 ns"
+
+
+@pytest.mark.parametrize("time_ns, expected_output", [
+    (2.5, "2 ns"),
+    (3.5, "4 ns"),
+])
+def test_format_time_ns_with_point_five_decimal_round_to_even_number(time_ns, expected_output):
+    output = format_time_ns(time_ns)
+
+    assert output == expected_output
+
+
+@pytest.mark.parametrize("time_ns", [
+    float("nan"),
+    float("-nan"),
+    float("inf"),
+    float("-inf"),
+])
+def test_format_time_ns_with_nan_input(time_ns):
+    with pytest.raises(ValueError, match="Input time must be a finite number, got "):
+        format_time_ns(time_ns)

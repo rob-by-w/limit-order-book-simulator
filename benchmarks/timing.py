@@ -3,6 +3,7 @@
 Nothing in this file knows about order books. It only knows how to time
 things and summarize the numbers.
 """
+import math
 import statistics
 import time
 from dataclasses import dataclass
@@ -131,6 +132,7 @@ def percentiles(time_list: Sequence[int]) -> Percentiles:
     return Percentiles(p50=quantiles_list[499], p99=quantiles_list[989], p99_9=quantiles_list[998],
                        sample_count=len(time_list))
 
+
 # TODO (environment): a function that returns a short description of the
 #   machine: Python version, OS/platform, CPU info you can get from the
 #   standard library. Every benchmark prints it with its results, because
@@ -140,3 +142,35 @@ def percentiles(time_list: Sequence[int]) -> Percentiles:
 # TODO (formatting): a small helper that turns your stored unit into a
 #   readable string (e.g. choose us/ms automatically). Keep printing
 #   concerns here, out of the benchmark logic.
+NS_PER_SECOND = 1_000_000_000
+NS_PER_MS = 1_000_000
+NS_PER_US = 1_000
+
+TIME_UNIT_TUPLE = (
+    (NS_PER_US, "us"),
+    (NS_PER_MS, "ms"),
+    (NS_PER_SECOND, "s"),
+)
+
+
+def format_time_ns(time_ns: float | None) -> str:
+    if time_ns is None:
+        return "n/a"
+
+    if not math.isfinite(time_ns):
+        raise ValueError(f"Input time must be a finite number, got {time_ns}")
+
+    rounded_time_ns = round(time_ns, 0)
+
+    if abs(rounded_time_ns) < NS_PER_US:
+        return f"{int(rounded_time_ns)} ns"
+
+    for unit_conversion, unit_notation in TIME_UNIT_TUPLE[:-1]:
+        converted_time = round(time_ns / unit_conversion, 2)
+
+        if abs(converted_time) < 1000:
+            return f"{converted_time:.2f} {unit_notation}"
+
+    converted_time = round(time_ns / NS_PER_SECOND, 2)
+
+    return f"{converted_time:.2f} s"
