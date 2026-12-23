@@ -13,6 +13,16 @@ from collections.abc import Callable, Sequence
 
 WARM_UP_LOOP = 10
 
+NS_PER_SECOND = 1_000_000_000
+NS_PER_MS = 1_000_000
+NS_PER_US = 1_000
+
+TIME_UNIT_TUPLE = (
+    (NS_PER_US, "us"),
+    (NS_PER_MS, "ms"),
+    (NS_PER_SECOND, "s"),
+)
+
 # Monotonic, non-adjustable, highest-resolution clock; all timings are stored as integer nanoseconds.
 _clock = time.perf_counter_ns
 
@@ -137,20 +147,6 @@ def percentiles(time_list: Sequence[int]) -> Percentiles:
 #   machine: Python version, OS/platform, CPU info you can get from the
 #   standard library. Every benchmark prints it with its results, because
 #   absolute numbers mean nothing without it.
-
-
-# TODO (formatting): a small helper that turns your stored unit into a
-#   readable string (e.g. choose us/ms automatically). Keep printing
-#   concerns here, out of the benchmark logic.
-NS_PER_SECOND = 1_000_000_000
-NS_PER_MS = 1_000_000
-NS_PER_US = 1_000
-
-TIME_UNIT_TUPLE = (
-    (NS_PER_US, "us"),
-    (NS_PER_MS, "ms"),
-    (NS_PER_SECOND, "s"),
-)
 
 
 def format_time_ns(time_ns: float | None) -> str:
