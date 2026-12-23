@@ -4,6 +4,8 @@ Nothing in this file knows about order books. It only knows how to time
 things and summarize the numbers.
 """
 import math
+import os
+import platform
 import statistics
 import time
 from dataclasses import dataclass
@@ -143,10 +145,36 @@ def percentiles(time_list: Sequence[int]) -> Percentiles:
                        sample_count=len(time_list))
 
 
-# TODO (environment): a function that returns a short description of the
-#   machine: Python version, OS/platform, CPU info you can get from the
-#   standard library. Every benchmark prints it with its results, because
-#   absolute numbers mean nothing without it.
+@dataclass(frozen=True)
+class EnvInfo:
+    python_version: str
+    python_implementation: str
+    os_name: str
+    os_release: str
+    machine_architecture: str
+    cpu_count: int | None
+    clock_resolution_ns: float
+
+
+def collect_env_info() -> EnvInfo:
+    return EnvInfo(
+        python_version=platform.python_version(),
+        python_implementation=platform.python_implementation(),
+        os_name=platform.system(),
+        os_release=platform.release(),
+        machine_architecture=platform.machine(),
+        cpu_count=os.cpu_count(),
+        clock_resolution_ns=time.get_clock_info("perf_counter").resolution * NS_PER_SECOND,
+    )
+
+
+def format_env_info(env_info: EnvInfo) -> str:
+    python_info = f"Python {env_info.python_version} ({env_info.python_implementation})"
+    os_info = f"{env_info.os_name} {env_info.os_release} {env_info.machine_architecture}"
+    cpu_info = f"{env_info.cpu_count if env_info.cpu_count is not None else 'unknown'} CPUs"
+    clock_info = f"perf_counter resolution {format_time_ns(env_info.clock_resolution_ns)}"
+
+    return f"{python_info} | {os_info} | {cpu_info} | {clock_info}"
 
 
 def format_time_ns(time_ns: float | None) -> str:

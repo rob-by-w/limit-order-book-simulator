@@ -1,10 +1,13 @@
 import itertools
+import platform
 import random
 import time
+from os import cpu_count
 
 import pytest
 
-from timing import summarize, timer, time_overhead, repeat_with_warm_up, percentiles, format_time_ns
+from timing import EnvInfo, summarize, timer, time_overhead, repeat_with_warm_up, percentiles, format_time_ns, \
+    collect_env_info, format_env_info
 
 INVALID_WARM_UP_RUN_NUM_ERROR_MSG = "Number of warm up runs must be 0 or greater, got"
 INVALID_TIMED_REP_RUN_NUM_ERROR_MSG = "Number of timed reps must be greater than 0, got"
@@ -345,3 +348,67 @@ def test_format_time_ns_with_point_five_decimal_round_to_even_number(time_ns, ex
 def test_format_time_ns_with_nan_input(time_ns):
     with pytest.raises(ValueError, match="Input time must be a finite number, got "):
         format_time_ns(time_ns)
+
+
+def generate_env_info(cpu_count, clock_resolution_ns):
+    return EnvInfo(
+        python_version="3.14.8",
+        python_implementation="CPython",
+        os_name="Darwin",
+        os_release="24.1.0",
+        machine_architecture="arm64",
+        cpu_count=cpu_count,
+        clock_resolution_ns=clock_resolution_ns
+    )
+
+
+@pytest.mark.parametrize("env_info, expected_output", [
+    (generate_env_info(10, 42),
+     "Python 3.14.8 (CPython) | Darwin 24.1.0 arm64 | 10 CPUs | perf_counter resolution 42 ns"),
+    (generate_env_info(0, 42),
+     "Python 3.14.8 (CPython) | Darwin 24.1.0 arm64 | 0 CPUs | perf_counter resolution 42 ns"),
+])
+def test_format_env_info_return_correct_format(env_info, expected_output):
+    assert format_env_info(env_info) == expected_output
+
+
+def test_format_env_info_with_unknown_cpu_count():
+    env_info = generate_env_info(None, 42)
+
+    assert format_env_info(env_info).split(" | ")[2] == "unknown CPUs"
+
+
+def test_format_env_info_return_one_line():
+    env_info = generate_env_info(10, 42)
+
+    assert format_env_info(env_info).count("\n") == 0
+
+
+@pytest.mark.parametrize("env_info, expected_output", [
+    (generate_env_info(10, 42), "perf_counter resolution 42 ns"),
+    (generate_env_info(10, 41.87), "perf_counter resolution 42 ns"),
+    (generate_env_info(10, 1000), "perf_counter resolution 1.00 us")
+])
+def test_format_env_info_return_formatted_clock_resolution_ns(env_info, expected_output):
+    clock_info = format_env_info(env_info).split(" | ")[-1]
+
+    assert clock_info == expected_output
+
+
+def test_collect_env_info_return_envinfo_class():
+    env_info = collect_env_info()
+
+    assert isinstance(env_info, EnvInfo)
+
+
+def test_collect_env_info_return_correct_value():
+    env_info = collect_env_info()
+
+    assert env_info.python_version == platform.python_version()
+    assert 1 <= env_info.clock_resolution_ns <= 1_000_000
+
+
+def test_clock_segment_must_not_read_zero_ns():
+    clock_info = format_env_info(collect_env_info()).split(" | ")[-1]
+
+    assert clock_info != "perf_counter resolution 0 ns"
