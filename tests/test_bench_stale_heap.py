@@ -5,8 +5,7 @@ import pytest
 
 from workloads import stale_heap_setup
 from bench_stale_heap import TRIAL_COUNT, NO_SWEEP_RESULT_ERROR_MSG, StaleHeapTrial, StaleHeapTrialSummary, run_trial, \
-    collect_trials, sweep, \
-    check_live_prices, summarize_stale_heap_sweep
+    collect_trials, sweep, check_live_prices, summarize_stale_heap_sweep, generate_stale_heap_sweep_table
 
 from orderbook.order import Side
 from orderbook.simulator import Simulator
@@ -419,3 +418,242 @@ def test_summarize_stale_heap_sweep_with_empty_sweep_result_raise_value_error():
 def test_summarize_stale_heap_sweep_with_empty_trial_result_raise_value_error(sweep_result, empty_entry):
     with pytest.raises(ValueError, match=f"Trial results for N={empty_entry} contain no entries"):
         summarize_stale_heap_sweep(sweep_result)
+
+
+@pytest.mark.parametrize("sweep_summary_list, side, expected_output", [
+    ((StaleHeapTrialSummary(
+        no_of_stale_entries=0,
+        sample_count=1000,
+        slow_median_ns=200,
+        slow_p99_ns=298,
+        fast_median_ns=20,
+        fast_p99_ns=19,
+        per_entry_cost_ns=None
+    ), StaleHeapTrialSummary(
+        no_of_stale_entries=10,
+        sample_count=1000,
+        slow_median_ns=1300,
+        slow_p99_ns=1400,
+        fast_median_ns=130,
+        fast_p99_ns=140,
+        per_entry_cost_ns=110
+    )), Side.BID,
+     "BID side\n"
+     "Stale Entries  Samples  Per Entry Cost  Slow Median  Slow p99  Fast Median  Fast p99\n"
+     "            0     1000             n/a       200 ns    298 ns        20 ns     19 ns\n"
+     "           10     1000          110 ns      1.30 us   1.40 us       130 ns    140 ns\n"),
+    ((StaleHeapTrialSummary(
+        no_of_stale_entries=0,
+        sample_count=1000,
+        slow_median_ns=200,
+        slow_p99_ns=298,
+        fast_median_ns=20,
+        fast_p99_ns=19,
+        per_entry_cost_ns=None
+    ), StaleHeapTrialSummary(
+        no_of_stale_entries=10,
+        sample_count=1000,
+        slow_median_ns=1300,
+        slow_p99_ns=1400,
+        fast_median_ns=130,
+        fast_p99_ns=140,
+        per_entry_cost_ns=110
+    ), StaleHeapTrialSummary(
+        no_of_stale_entries=100,
+        sample_count=1000,
+        slow_median_ns=2000,
+        slow_p99_ns=2980,
+        fast_median_ns=200,
+        fast_p99_ns=210,
+        per_entry_cost_ns=120
+    )), Side.BID,
+     "BID side\n"
+     "Stale Entries  Samples  Per Entry Cost  Slow Median  Slow p99  Fast Median  Fast p99\n"
+     "            0     1000             n/a       200 ns    298 ns        20 ns     19 ns\n"
+     "           10     1000          110 ns      1.30 us   1.40 us       130 ns    140 ns\n"
+     "          100     1000          120 ns      2.00 us   2.98 us       200 ns    210 ns\n")
+])
+def test_generate_stale_heap_sweep_table_return_correct_format(sweep_summary_list, side, expected_output):
+    assert generate_stale_heap_sweep_table(sweep_summary_list, side) == expected_output
+
+
+@pytest.mark.parametrize("sweep_summary_list, side, expected_output", [
+    ((StaleHeapTrialSummary(
+        no_of_stale_entries=10,
+        sample_count=1000,
+        slow_median_ns=1300,
+        slow_p99_ns=1400,
+        fast_median_ns=130,
+        fast_p99_ns=140,
+        per_entry_cost_ns=110
+    ), StaleHeapTrialSummary(
+        no_of_stale_entries=0,
+        sample_count=1000,
+        slow_median_ns=200,
+        slow_p99_ns=298,
+        fast_median_ns=20,
+        fast_p99_ns=19,
+        per_entry_cost_ns=None
+    )), Side.BID,
+     "BID side\n"
+     "Stale Entries  Samples  Per Entry Cost  Slow Median  Slow p99  Fast Median  Fast p99\n"
+     "            0     1000             n/a       200 ns    298 ns        20 ns     19 ns\n"
+     "           10     1000          110 ns      1.30 us   1.40 us       130 ns    140 ns\n"),
+    ((StaleHeapTrialSummary(
+        no_of_stale_entries=10,
+        sample_count=1000,
+        slow_median_ns=1300,
+        slow_p99_ns=1400,
+        fast_median_ns=130,
+        fast_p99_ns=140,
+        per_entry_cost_ns=110
+    ), StaleHeapTrialSummary(
+        no_of_stale_entries=0,
+        sample_count=1000,
+        slow_median_ns=200,
+        slow_p99_ns=298,
+        fast_median_ns=20,
+        fast_p99_ns=19,
+        per_entry_cost_ns=None
+    ), StaleHeapTrialSummary(
+        no_of_stale_entries=100,
+        sample_count=1000,
+        slow_median_ns=2000,
+        slow_p99_ns=2980,
+        fast_median_ns=200,
+        fast_p99_ns=210,
+        per_entry_cost_ns=120
+    )), Side.BID,
+     "BID side\n"
+     "Stale Entries  Samples  Per Entry Cost  Slow Median  Slow p99  Fast Median  Fast p99\n"
+     "            0     1000             n/a       200 ns    298 ns        20 ns     19 ns\n"
+     "           10     1000          110 ns      1.30 us   1.40 us       130 ns    140 ns\n"
+     "          100     1000          120 ns      2.00 us   2.98 us       200 ns    210 ns\n")
+])
+def test_generate_stale_heap_sweep_table_ordered_by_stale_entries(sweep_summary_list, side, expected_output):
+    assert generate_stale_heap_sweep_table(sweep_summary_list, side) == expected_output
+
+
+@pytest.mark.parametrize("sweep_summary_list", [
+    ((StaleHeapTrialSummary(
+        no_of_stale_entries=10,
+        sample_count=1000,
+        slow_median_ns=1300,
+        slow_p99_ns=1400,
+        fast_median_ns=130,
+        fast_p99_ns=140,
+        per_entry_cost_ns=110
+    ), StaleHeapTrialSummary(
+        no_of_stale_entries=0,
+        sample_count=1000,
+        slow_median_ns=200,
+        slow_p99_ns=298,
+        fast_median_ns=20,
+        fast_p99_ns=19,
+        per_entry_cost_ns=None
+    )))
+])
+def test_generate_stale_heap_sweep_table_lines_have_same_length(sweep_summary_list):
+    output = generate_stale_heap_sweep_table(sweep_summary_list, Side.BID)
+
+    assert len(output.split("\n")) > 3
+
+    table_lines = output.split("\n")[1:-1]
+    assert all(len(table_line) == len(table_lines[1]) for table_line in table_lines)
+
+
+@pytest.mark.parametrize("sweep_summary_list, side, expected_output", [
+    ((StaleHeapTrialSummary(
+        no_of_stale_entries=0,
+        sample_count=10_000_000,
+        slow_median_ns=200,
+        slow_p99_ns=298,
+        fast_median_ns=20,
+        fast_p99_ns=19,
+        per_entry_cost_ns=None
+    ), StaleHeapTrialSummary(
+        no_of_stale_entries=10,
+        sample_count=10_000_000,
+        slow_median_ns=1300,
+        slow_p99_ns=1400,
+        fast_median_ns=130,
+        fast_p99_ns=140,
+        per_entry_cost_ns=110
+    )), Side.BID,
+     "BID side\n"
+     "Stale Entries   Samples  Per Entry Cost  Slow Median  Slow p99  Fast Median  Fast p99\n"
+     "            0  10000000             n/a       200 ns    298 ns        20 ns     19 ns\n"
+     "           10  10000000          110 ns      1.30 us   1.40 us       130 ns    140 ns\n"),
+    ((StaleHeapTrialSummary(
+        no_of_stale_entries=0,
+        sample_count=1000,
+        slow_median_ns=1_234_567 * 10 ** 9,
+        slow_p99_ns=298,
+        fast_median_ns=20,
+        fast_p99_ns=19,
+        per_entry_cost_ns=None
+    ), StaleHeapTrialSummary(
+        no_of_stale_entries=10,
+        sample_count=1000,
+        slow_median_ns=123_456_789 * 10 ** 9,
+        slow_p99_ns=1400,
+        fast_median_ns=130,
+        fast_p99_ns=140,
+        per_entry_cost_ns=110
+    )), Side.BID,
+     "BID side\n"
+     "Stale Entries  Samples  Per Entry Cost     Slow Median  Slow p99  Fast Median  Fast p99\n"
+     "            0     1000             n/a    1234567.00 s    298 ns        20 ns     19 ns\n"
+     "           10     1000          110 ns  123456789.00 s   1.40 us       130 ns    140 ns\n")
+])
+def test_generate_stale_heap_sweep_table_for_wide_cell(sweep_summary_list, side, expected_output):
+    assert generate_stale_heap_sweep_table(sweep_summary_list, side) == expected_output
+
+
+@pytest.mark.parametrize("sweep_summary_list, side, expected_output", [
+    ((StaleHeapTrialSummary(
+        no_of_stale_entries=10,
+        sample_count=1000,
+        slow_median_ns=1300,
+        slow_p99_ns=1400,
+        fast_median_ns=130,
+        fast_p99_ns=140,
+        per_entry_cost_ns=110
+    ), StaleHeapTrialSummary(
+        no_of_stale_entries=0,
+        sample_count=1000,
+        slow_median_ns=200,
+        slow_p99_ns=298,
+        fast_median_ns=20,
+        fast_p99_ns=19,
+        per_entry_cost_ns=None
+    )), Side.BID, "BID side"),
+    ((StaleHeapTrialSummary(
+        no_of_stale_entries=10,
+        sample_count=1000,
+        slow_median_ns=1300,
+        slow_p99_ns=1400,
+        fast_median_ns=130,
+        fast_p99_ns=140,
+        per_entry_cost_ns=110
+    ), StaleHeapTrialSummary(
+        no_of_stale_entries=0,
+        sample_count=1000,
+        slow_median_ns=200,
+        slow_p99_ns=298,
+        fast_median_ns=20,
+        fast_p99_ns=19,
+        per_entry_cost_ns=None
+    )), Side.ASK, "ASK side")
+])
+def test_generate_stale_heap_sweep_table_side_title(sweep_summary_list, side, expected_output):
+    output = generate_stale_heap_sweep_table(sweep_summary_list, side)
+    title_line = output.split("\n")[0]
+
+    assert title_line == expected_output
+
+
+@pytest.mark.parametrize("side", [Side.BID, Side.ASK])
+def test_generate_stale_heap_sweep_table_with_empty_input(side):
+    with pytest.raises(ValueError, match="Stale heap summary list is empty"):
+        generate_stale_heap_sweep_table([], side)

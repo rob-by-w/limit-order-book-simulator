@@ -10,7 +10,7 @@ import collections
 from dataclasses import dataclass
 
 from workloads import stale_heap_setup
-from timing import timer, repeat_with_warm_up, summarize, percentiles
+from timing import timer, repeat_with_warm_up, summarize, percentiles, format_time_ns
 from orderbook.order import Side
 from orderbook.simulator import Simulator
 
@@ -167,16 +167,59 @@ def summarize_stale_heap_sweep(sweep_result: SweepResult) -> tuple[
 
     return tuple(output_list)
 
+
 # TODO (baselines): measure two floors and subtract or report them:
 #     - pure timer overhead (empty region, from timing.py)
 #     - the N = 0 lookup (timer overhead + clean-heap lookup)
 #   Report the slow call as "cost above the N = 0 baseline".
 
 
-# TODO (output): one table row per N with:
-#   N, slow-call p50 / p99, fast-call p50, and (slow time / N).
-#   The last column is the one to look at: near-flat means linear total cost.
-#   Print the environment line first.
+PROP_COLUMN_MAP = [("no_of_stale_entries", "Stale Entries", "count"),
+                   ("sample_count", "Samples", "count"),
+                   ("per_entry_cost_ns", "Per Entry Cost", "time"),
+                   ("slow_median_ns", "Slow Median", "time"),
+                   ("slow_p99_ns", "Slow p99", "time"),
+                   ("fast_median_ns", "Fast Median", "time"),
+                   ("fast_p99_ns", "Fast p99", "time")]
 
+
+def format_stale_heap_summary_data(stale_heap_summary_list: tuple[StaleHeapTrialSummary, ...]) -> list[list[int | str]]:
+    """Format sweep summaries as an aligned text table, sorted by stale-entry count."""
+    stale_heap_summary_data = []
+
+    for trial_summary in stale_heap_summary_list:
+        current_trial = []
+        for prop, _, unit in PROP_COLUMN_MAP:
+            trial_value = getattr(trial_summary, prop)
+            if unit == "time":
+                trial_value = format_time_ns(trial_value)
+
+            current_trial.append(trial_value)
+
+        stale_heap_summary_data.append(current_trial)
+
+    return stale_heap_summary_data
+
+
+def generate_stale_heap_sweep_table(stale_heap_summary_list: tuple[StaleHeapTrialSummary, ...], side: Side) -> str:
+    if len(stale_heap_summary_list) == 0:
+        raise ValueError("Stale heap summary list is empty")
+
+    ordered_stale_heap_summary_list = sorted(stale_heap_summary_list, key=lambda x: x.no_of_stale_entries)
+
+    title_line = f"{side.name} side\n"
+
+    table_column_name = [col for _, col, _ in PROP_COLUMN_MAP]
+
+    table_row_data = format_stale_heap_summary_data(ordered_stale_heap_summary_list)
+
+    column_width_list = [max(len(str(item)) for item in col) for col in zip(table_column_name, *table_row_data)]
+    table_row_format = "  ".join(f"{{:>{column_width}}}" for column_width in column_width_list)
+
+    table_lines = []
+    for table_row in [table_column_name] + table_row_data:
+        table_lines.append(table_row_format.format(*table_row))
+
+    return title_line + "\n".join(table_lines) + "\n"
 
 # TODO (entry point): main() guarded so importing runs nothing.
